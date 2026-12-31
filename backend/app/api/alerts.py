@@ -4,7 +4,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import cursor_params, get_default_org_id, get_session
+from app.api.deps import cursor_params, get_session
+from app.auth import require_permission
 from app.models.alert import AlertChannel, AlertDelivery
 from app.schemas.alert import AlertChannelCreate, AlertChannelResponse, AlertChannelUpdate, AlertDeliveryResponse
 from app.schemas.common import CursorPage
@@ -14,11 +15,11 @@ router = APIRouter()
 
 @router.get("/channels", response_model=CursorPage[AlertChannelResponse])
 async def list_alert_channels(
+    user=require_permission("alert_channels", "r"),
     pagination: dict = Depends(cursor_params),
     db: AsyncSession = Depends(get_session),
 ):
-    org_id = get_default_org_id()
-    query = select(AlertChannel).where(AlertChannel.org_id == org_id).order_by(AlertChannel.created_at.desc())
+    query = select(AlertChannel).where(AlertChannel.org_id == user.org_id).order_by(AlertChannel.created_at.desc())
     query = query.limit(pagination["limit"] + 1)
     result = await db.execute(query)
     items = list(result.scalars().all())
@@ -35,10 +36,9 @@ async def list_alert_channels(
 
 
 @router.post("/channels", response_model=AlertChannelResponse, status_code=201)
-async def create_alert_channel(body: AlertChannelCreate, db: AsyncSession = Depends(get_session)):
-    org_id = get_default_org_id()
+async def create_alert_channel(body: AlertChannelCreate, _auth=require_permission("alert_channels", "c"), db: AsyncSession = Depends(get_session)):
     channel = AlertChannel(
-        org_id=org_id,
+        org_id=_auth.org_id,
         name=body.name,
         channel_type=body.channel_type,
         configuration=body.configuration,
@@ -50,7 +50,7 @@ async def create_alert_channel(body: AlertChannelCreate, db: AsyncSession = Depe
 
 
 @router.get("/channels/{channel_id}", response_model=AlertChannelResponse)
-async def get_alert_channel(channel_id: uuid.UUID, db: AsyncSession = Depends(get_session)):
+async def get_alert_channel(channel_id: uuid.UUID, user=require_permission("alert_channels", "r"), db: AsyncSession = Depends(get_session)):
     channel = await db.get(AlertChannel, channel_id)
     if not channel:
         raise HTTPException(status_code=404, detail="Alert channel not found")
@@ -61,6 +61,7 @@ async def get_alert_channel(channel_id: uuid.UUID, db: AsyncSession = Depends(ge
 async def update_alert_channel(
     channel_id: uuid.UUID,
     body: AlertChannelUpdate,
+    _auth=require_permission("alert_channels", "u"),
     db: AsyncSession = Depends(get_session),
 ):
     channel = await db.get(AlertChannel, channel_id)
@@ -76,15 +77,29 @@ async def update_alert_channel(
 
 
 @router.delete("/channels/{channel_id}", status_code=204)
-async def delete_alert_channel(channel_id: uuid.UUID, db: AsyncSession = Depends(get_session)):
+async def delete_alert_channel(channel_id: uuid.UUID, _auth=require_permission("alert_channels", "d"), db: AsyncSession = Depends(get_session)):
     channel = await db.get(AlertChannel, channel_id)
     if not channel:
         raise HTTPException(status_code=404, detail="Alert channel not found")
     await db.delete(channel)
 
 
+@router.post("/channels/{channel_id}/test")
+async def test_alert_channel(
+    channel_id: uuid.UUID,
+    db: AsyncSession = Depends(get_session),
+    _auth=require_permission("alert_channels", "u"),
+):
+    from app.services.alert_dispatcher import send_test_notification
+    result = await send_test_notification(db, str(channel_id))
+    if not result["success"]:
+        raise HTTPException(status_code=502, detail=result.get("error", "Test notification failed"))
+    return {"message": "Test notification sent successfully"}
+
+
 @router.get("/deliveries", response_model=CursorPage[AlertDeliveryResponse])
 async def list_alert_deliveries(
+    user=require_permission("alert_channels", "r"),
     channel_id: uuid.UUID | None = Query(None),
     status: str | None = Query(None),
     pagination: dict = Depends(cursor_params),

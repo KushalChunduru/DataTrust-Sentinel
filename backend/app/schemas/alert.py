@@ -1,18 +1,18 @@
 import uuid
 from datetime import datetime
 
-from pydantic import BaseModel, Field
+from pydantic import Field
 
-from app.schemas.common import ORMBase
+from app.schemas.common import ORMBase, RequestModel
 
 
-class AlertChannelCreate(BaseModel):
+class AlertChannelCreate(RequestModel):
     name: str = Field(max_length=255)
     channel_type: str = Field(max_length=20)
     configuration: dict = Field(default_factory=dict)
 
 
-class AlertChannelUpdate(BaseModel):
+class AlertChannelUpdate(RequestModel):
     name: str | None = Field(None, max_length=255)
     configuration: dict | None = None
     enabled: bool | None = None

@@ -1,21 +1,19 @@
-"""CSV / Parquet file upload endpoint.
-
-Handles the CONNECT step of the processing lifecycle:
-Upload a file → create source + asset → profile the data.
-"""
+"""CSV / Parquet file upload endpoint."""
 
 import uuid
-from datetime import datetime, timezone
 from pathlib import Path
 
 import pandas as pd
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_default_org_id, get_session
+from app.api.deps import get_session
+from app.auth import require_permission
+from app.config import settings
 from app.models.asset import Asset, Column as ColumnModel
 from app.models.source import Source
 from app.services.profiler import infer_schema, profile_dataframe
+from app.services.upload_checks import check_upload
 
 router = APIRouter()
 
@@ -25,6 +23,7 @@ UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 @router.post("/csv")
 async def upload_csv(
+    _auth=require_permission("sources", "c"),
     file: UploadFile = File(...),
     db: AsyncSession = Depends(get_session),
 ):
@@ -35,11 +34,16 @@ async def upload_csv(
     if suffix not in (".csv", ".parquet", ".tsv"):
         raise HTTPException(status_code=400, detail="Only CSV, TSV, and Parquet files are supported")
 
-    org_id = get_default_org_id()
     file_id = uuid.uuid4()
     save_path = UPLOAD_DIR / f"{file_id}{suffix}"
 
-    content = await file.read()
+    limit = settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024
+    content = await file.read(limit + 1)
+    if len(content) > limit:
+        raise HTTPException(status_code=413, detail=f"File exceeds {settings.MAX_UPLOAD_SIZE_MB} MB")
+    rejection = check_upload(suffix, file.content_type, content)
+    if rejection:
+        raise HTTPException(status_code=415, detail=rejection)
     save_path.write_bytes(content)
 
     try:
@@ -54,8 +58,8 @@ async def upload_csv(
         raise HTTPException(status_code=422, detail=f"Failed to parse file: {e}")
 
     source = Source(
-        org_id=org_id,
-        name=f"Upload: {file.filename}",
+        org_id=_auth.org_id,
+        name=f"Upload: {file.filename}"[:255],
         source_type="csv" if suffix != ".parquet" else "parquet",
         description=f"Uploaded file {file.filename}",
         connection_params={"path": str(save_path)},
@@ -64,7 +68,7 @@ async def upload_csv(
     db.add(source)
     await db.flush()
 
-    base_name = Path(file.filename).stem
+    base_name = Path(file.filename).stem[:200]
     fqn = f"uploads.csv.{base_name}"
 
     asset = Asset(

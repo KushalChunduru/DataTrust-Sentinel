@@ -1,12 +1,11 @@
 import uuid
-from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import HTMLResponse, Response
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_default_org_id, get_session
+from app.api.deps import get_session
+from app.auth import require_permission
 from app.models.asset import Asset
 from app.models.job import Job
 from app.schemas.report import ReportRequest, ReportResponse
@@ -18,15 +17,15 @@ router = APIRouter()
 @router.post("/generate", status_code=202)
 async def generate_report(
     body: ReportRequest,
+    _auth=require_permission("reports", "c"),
     db: AsyncSession = Depends(get_session),
 ):
     asset = await db.get(Asset, body.asset_id)
     if not asset:
         raise HTTPException(status_code=404, detail="Asset not found")
 
-    org_id = get_default_org_id()
     job = Job(
-        org_id=org_id,
+        org_id=_auth.org_id,
         job_type="report",
         status="queued",
         result={"asset_id": str(body.asset_id), "format": body.format, "report_type": body.report_type},
@@ -48,6 +47,7 @@ async def generate_report(
 @router.get("/preview/{asset_id}")
 async def preview_report(
     asset_id: uuid.UUID,
+    user=require_permission("reports", "r"),
     format: str = "html",
     db: AsyncSession = Depends(get_session),
 ):

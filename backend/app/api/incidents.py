@@ -5,7 +5,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import cursor_params, get_default_org_id, get_session
+from app.api.deps import cursor_params, get_session
+from app.auth import require_permission
 from app.models.incident import Incident, IncidentEvent
 from app.schemas.common import CursorPage
 from app.schemas.incident import IncidentCreate, IncidentEventResponse, IncidentResponse, IncidentUpdate
@@ -15,13 +16,13 @@ router = APIRouter()
 
 @router.get("", response_model=CursorPage[IncidentResponse])
 async def list_incidents(
+    user=require_permission("incidents", "r"),
     status: str | None = Query(None),
     severity: str | None = Query(None),
     pagination: dict = Depends(cursor_params),
     db: AsyncSession = Depends(get_session),
 ):
-    org_id = get_default_org_id()
-    query = select(Incident).where(Incident.org_id == org_id).order_by(Incident.created_at.desc())
+    query = select(Incident).where(Incident.org_id == user.org_id).order_by(Incident.created_at.desc())
 
     if status:
         query = query.where(Incident.status == status)
@@ -53,10 +54,9 @@ async def list_incidents(
 
 
 @router.post("", response_model=IncidentResponse, status_code=201)
-async def create_incident(body: IncidentCreate, db: AsyncSession = Depends(get_session)):
-    org_id = get_default_org_id()
+async def create_incident(body: IncidentCreate, _auth=require_permission("incidents", "c"), db: AsyncSession = Depends(get_session)):
     incident = Incident(
-        org_id=org_id,
+        org_id=_auth.org_id,
         title=body.title,
         description=body.description,
         severity=body.severity,
@@ -71,7 +71,7 @@ async def create_incident(body: IncidentCreate, db: AsyncSession = Depends(get_s
 
 
 @router.get("/{incident_id}", response_model=IncidentResponse)
-async def get_incident(incident_id: uuid.UUID, db: AsyncSession = Depends(get_session)):
+async def get_incident(incident_id: uuid.UUID, user=require_permission("incidents", "r"), db: AsyncSession = Depends(get_session)):
     incident = await db.get(Incident, incident_id)
     if not incident:
         raise HTTPException(status_code=404, detail="Incident not found")
@@ -82,6 +82,7 @@ async def get_incident(incident_id: uuid.UUID, db: AsyncSession = Depends(get_se
 async def update_incident(
     incident_id: uuid.UUID,
     body: IncidentUpdate,
+    _auth=require_permission("incidents", "u"),
     db: AsyncSession = Depends(get_session),
 ):
     incident = await db.get(Incident, incident_id)
@@ -104,6 +105,7 @@ async def update_incident(
 @router.get("/{incident_id}/events", response_model=list[IncidentEventResponse])
 async def list_incident_events(
     incident_id: uuid.UUID,
+    user=require_permission("incidents", "r"),
     db: AsyncSession = Depends(get_session),
 ):
     result = await db.execute(
@@ -115,15 +117,14 @@ async def list_incident_events(
 
 
 @router.get("/dashboard/slo")
-async def slo_dashboard(db: AsyncSession = Depends(get_session)):
-    org_id = get_default_org_id()
+async def slo_dashboard(user=require_permission("incidents", "r"), db: AsyncSession = Depends(get_session)):
     result = await db.execute(
         select(
             Incident.severity,
             Incident.status,
             func.count(Incident.id),
         )
-        .where(Incident.org_id == org_id)
+        .where(Incident.org_id == user.org_id)
         .group_by(Incident.severity, Incident.status)
     )
     rows = result.all()

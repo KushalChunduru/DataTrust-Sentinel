@@ -4,7 +4,8 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import cursor_params, get_default_org_id, get_session
+from app.api.deps import cursor_params, get_session
+from app.auth import require_permission
 from app.models.source import Source
 from app.schemas.common import CursorPage
 from app.schemas.source import SourceCreate, SourceResponse, SourceUpdate
@@ -14,11 +15,11 @@ router = APIRouter()
 
 @router.get("", response_model=CursorPage[SourceResponse])
 async def list_sources(
+    user=require_permission("sources", "r"),
     pagination: dict = Depends(cursor_params),
     db: AsyncSession = Depends(get_session),
 ):
-    org_id = get_default_org_id()
-    query = select(Source).where(Source.org_id == org_id).order_by(Source.created_at.desc())
+    query = select(Source).where(Source.org_id == user.org_id).order_by(Source.created_at.desc())
 
     if pagination["cursor"]:
         try:
@@ -47,11 +48,11 @@ async def list_sources(
 @router.post("", response_model=SourceResponse, status_code=201)
 async def create_source(
     body: SourceCreate,
+    _auth=require_permission("sources", "c"),
     db: AsyncSession = Depends(get_session),
 ):
-    org_id = get_default_org_id()
     source = Source(
-        org_id=org_id,
+        org_id=_auth.org_id,
         name=body.name,
         description=body.description,
         source_type=body.source_type,
@@ -66,6 +67,7 @@ async def create_source(
 @router.get("/{source_id}", response_model=SourceResponse)
 async def get_source(
     source_id: uuid.UUID,
+    user=require_permission("sources", "r"),
     db: AsyncSession = Depends(get_session),
 ):
     source = await db.get(Source, source_id)
@@ -78,6 +80,7 @@ async def get_source(
 async def update_source(
     source_id: uuid.UUID,
     body: SourceUpdate,
+    _auth=require_permission("sources", "u"),
     db: AsyncSession = Depends(get_session),
 ):
     source = await db.get(Source, source_id)
@@ -96,6 +99,7 @@ async def update_source(
 @router.delete("/{source_id}", status_code=204)
 async def delete_source(
     source_id: uuid.UUID,
+    _auth=require_permission("sources", "d"),
     db: AsyncSession = Depends(get_session),
 ):
     source = await db.get(Source, source_id)

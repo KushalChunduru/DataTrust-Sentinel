@@ -20,6 +20,12 @@ class RFC7807Error(BaseModel):
     instance: str | None = None
 
 
+class RequestModel(BaseModel):
+    """Base for request bodies: trims surrounding whitespace and caps the length of every string field."""
+
+    model_config = ConfigDict(str_strip_whitespace=True, str_max_length=10_000)
+
+
 class IdResponse(BaseModel):
     id: uuid.UUID
 

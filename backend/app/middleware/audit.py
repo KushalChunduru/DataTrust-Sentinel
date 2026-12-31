@@ -1,0 +1,91 @@
+"""Audit logging middleware — auto-logs all mutating API calls."""
+
+import hashlib
+import ipaddress
+import logging
+import re
+import time
+import uuid
+
+from sqlalchemy import select
+
+from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
+from starlette.requests import Request
+from starlette.responses import Response
+
+from app.database import async_session_factory
+from app.models.audit import AuditEvent
+
+logger = logging.getLogger(__name__)
+
+MUTATING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+
+RESOURCE_PATTERN = re.compile(r"/api/v1/([\w-]+)(?:/([0-9a-f-]{36}))?")
+
+
+def _client_ip(request: Request) -> str | None:
+    """The column is typed INET, so anything that is not an address (e.g. a socket path) is stored as null."""
+    try:
+        return str(ipaddress.ip_address(request.client.host)) if request.client else None
+    except ValueError:
+        return None
+
+
+class AuditLogMiddleware(BaseHTTPMiddleware):
+    async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
+        if request.method not in MUTATING_METHODS:
+            return await call_next(request)
+
+        start = time.monotonic()
+
+        body_bytes = await request.body()
+        body_hash = hashlib.sha256(body_bytes).hexdigest() if body_bytes else None
+
+        response = await call_next(request)
+
+        duration_ms = int((time.monotonic() - start) * 1000)
+
+        actor_id = getattr(request.state, "user_id", None)
+        org_id = getattr(request.state, "org_id", None)
+        if not actor_id or not org_id:
+            return response
+
+        match = RESOURCE_PATTERN.search(request.url.path)
+        resource_type = match.group(1) if match else "unknown"
+        resource_id_str = match.group(2) if match and match.group(2) else None
+
+        try:
+            resource_id = uuid.UUID(resource_id_str) if resource_id_str else uuid.UUID(int=0)
+        except ValueError:
+            resource_id = uuid.UUID(int=0)
+
+        request_id = getattr(request.state, "request_id", str(uuid.uuid4()))
+
+        try:
+            async with async_session_factory() as session:
+                last_event = await session.execute(
+                    select(AuditEvent.row_hash).order_by(AuditEvent.timestamp.desc()).limit(1)
+                )
+                prev_hash = last_event.scalar_one_or_none() or "genesis"
+
+                row_data = f"{actor_id}:{request.method}:{request.url.path}:{body_hash}:{response.status_code}:{prev_hash}"
+                row_hash = hashlib.sha256(row_data.encode()).hexdigest()
+
+                event = AuditEvent(
+                    org_id=uuid.UUID(org_id),
+                    actor_id=uuid.UUID(actor_id),
+                    action=f"{request.method} {request.url.path}"[:100],
+                    resource_type=resource_type,
+                    resource_id=resource_id,
+                    changes={"body_hash": body_hash, "correlation_id": request_id, "duration_ms": duration_ms, "status": response.status_code},
+                    ip_address=_client_ip(request),
+                    user_agent=request.headers.get("user-agent"),
+                    prev_hash=prev_hash,
+                    row_hash=row_hash,
+                )
+                session.add(event)
+                await session.commit()
+        except Exception:
+            logger.exception("Failed to write audit event")
+
+        return response

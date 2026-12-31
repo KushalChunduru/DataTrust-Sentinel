@@ -7,12 +7,15 @@ min/max/mean/median/stddev per numeric column, schema inference.
 from __future__ import annotations
 
 import logging
+import math
 from datetime import datetime, timezone
 from typing import Any
 
 import pandas as pd
 
 logger = logging.getLogger(__name__)
+
+SAMPLE_SIZE = 1000
 
 
 def profile_dataframe(df: pd.DataFrame) -> dict[str, Any]:
@@ -30,6 +33,7 @@ def profile_dataframe(df: pd.DataFrame) -> dict[str, Any]:
             "null_pct": round(float(series.isna().mean()) * 100, 2),
             "unique_count": int(series.nunique()),
             "unique_pct": round(float(series.nunique() / max(row_count, 1)) * 100, 2),
+            "logical_type": logical_type(series),
         }
 
         if pd.api.types.is_numeric_dtype(series):
@@ -42,6 +46,7 @@ def profile_dataframe(df: pd.DataFrame) -> dict[str, Any]:
                 "stddev": _safe_float(desc.get("std")),
                 "p25": _safe_float(desc.get("25%")),
                 "p75": _safe_float(desc.get("75%")),
+                "sample": _sample(series),
             })
 
         if pd.api.types.is_string_dtype(series) or pd.api.types.is_object_dtype(series):
@@ -64,6 +69,24 @@ def profile_dataframe(df: pd.DataFrame) -> dict[str, Any]:
         "columns": column_profiles,
         "profiled_at": datetime.now(timezone.utc).isoformat(),
     }
+
+
+def logical_type(series: pd.Series) -> str:
+    """Type that stays stable when nulls appear (pandas turns nullable integers into floats)."""
+    non_null = series.dropna()
+    if non_null.empty:
+        return "unknown"
+    if pd.api.types.is_float_dtype(series) and (non_null % 1 == 0).all():
+        return "bigint"
+    return _map_dtype(series.dtype)
+
+
+def _sample(series: pd.Series, size: int = SAMPLE_SIZE) -> list[float]:
+    """Reproducible sample of numeric values, kept for distribution comparisons."""
+    values = series.dropna()
+    if len(values) > size:
+        values = values.sample(size, random_state=42)
+    return [float(v) for v in values if math.isfinite(float(v))]
 
 
 def infer_schema(df: pd.DataFrame) -> list[dict[str, Any]]:

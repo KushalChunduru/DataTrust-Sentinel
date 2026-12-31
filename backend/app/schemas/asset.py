@@ -1,12 +1,12 @@
 import uuid
 from datetime import datetime
 
-from pydantic import BaseModel, Field
+from pydantic import Field
 
-from app.schemas.common import ORMBase
+from app.schemas.common import ORMBase, RequestModel
 
 
-class AssetCreate(BaseModel):
+class AssetCreate(RequestModel):
     source_id: uuid.UUID
     name: str = Field(max_length=500)
     fully_qualified_name: str = Field(max_length=1000)
@@ -16,7 +16,7 @@ class AssetCreate(BaseModel):
     tags: list[str] = Field(default_factory=list)
 
 
-class AssetUpdate(BaseModel):
+class AssetUpdate(RequestModel):
     description: str | None = None
     domain: str | None = None
     tags: list[str] | None = None

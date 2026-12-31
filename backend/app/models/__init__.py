@@ -1,6 +1,6 @@
 from app.models.base import Base
 from app.models.organization import Organization
-from app.models.user import User, Role, Permission, RolePermission, UserRole
+from app.models.user import User, Role, Permission, RolePermission, UserRole, RefreshToken
 from app.models.source import Source, SourceCredentialRef
 from app.models.job import Job, ScanJob
 from app.models.asset import Asset, Column, SchemaSnapshot
@@ -14,12 +14,16 @@ from app.models.lineage import LineageEdge
 from app.models.classification import Classification, SensitivityLabel, MaskingPolicy
 from app.models.alert import AlertChannel, AlertDelivery
 from app.models.audit import AuditEvent
+from app.models.domain import Domain, DomainAsset
 from app.models.ml import ModelVersion
+from app.models.contract import DataContract, SLABreach
+from app.models.schema_change import SchemaChangeEvent
+from app.models.webhook import Webhook, WebhookDelivery
 
 __all__ = [
     "Base",
     "Organization",
-    "User", "Role", "Permission", "RolePermission", "UserRole",
+    "User", "Role", "Permission", "RolePermission", "UserRole", "RefreshToken",
     "Source", "SourceCredentialRef",
     "Job", "ScanJob",
     "Asset", "Column", "SchemaSnapshot",
@@ -33,5 +37,9 @@ __all__ = [
     "Classification", "SensitivityLabel", "MaskingPolicy",
     "AlertChannel", "AlertDelivery",
     "AuditEvent",
+    "Domain", "DomainAsset",
     "ModelVersion",
+    "DataContract", "SLABreach",
+    "SchemaChangeEvent",
+    "Webhook", "WebhookDelivery",
 ]

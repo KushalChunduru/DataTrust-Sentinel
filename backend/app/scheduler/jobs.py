@@ -1,23 +1,32 @@
 """Scheduled job definitions.
 
-Each job follows the pipeline: profile → validate → detect → alert → report.
+Pipeline: profile → schema_check → drift_check → validate → detect → trust_score.
 """
 
 from __future__ import annotations
 
 import logging
+import time
 import uuid
 from datetime import datetime, timezone
-from pathlib import Path
 
 import numpy as np
-import pandas as pd
-from sqlalchemy import select, update
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.metrics import (
+    anomaly_detected_total,
+    profiling_job_duration_seconds,
+    trust_score_current,
+)
 from app.ml.detector import AnomalyDetector
-from app.ml.trust_score import calculate_trust_score
-from app.services.profiler import profile_dataframe
+from app.ml.drift import detect_drift_from_profiles, drift_report_to_dict
+from app.models.asset import Asset
+from app.models.rule import Rule
+from app.services import data_access
+from app.services.drift_service import record_drift
+from app.services.schema_tracker import compute_schema_hash, detect_schema_changes, record_schema_changes
+from app.services.validation import run_rules, update_trust_score
 
 logger = logging.getLogger(__name__)
 
@@ -27,18 +36,10 @@ async def run_profiling_job(asset_id: str, org_id: str, db: AsyncSession | None 
     logger.info("Running profiling job for asset %s", asset_id)
 
     if db is not None:
-        from app.models.asset import Asset
         asset = await db.get(Asset, uuid.UUID(asset_id))
-        if asset and asset.source:
-            conn = asset.source.connection_params or {}
-            path = conn.get("path")
-            if path and Path(path).exists():
-                suffix = Path(path).suffix.lower()
-                if suffix == ".parquet":
-                    df = pd.read_parquet(path)
-                else:
-                    df = pd.read_csv(path)
-                result = profile_dataframe(df)
+        if asset:
+            result = await data_access.profile_asset(db, asset)
+            if result is not None:
                 logger.info("Profiled %d rows, %d columns for asset %s",
                             result["row_count"], result["column_count"], asset_id)
                 return result
@@ -47,30 +48,99 @@ async def run_profiling_job(asset_id: str, org_id: str, db: AsyncSession | None 
     return {"row_count": 0, "column_count": 0, "columns": [], "profiled_at": datetime.now(timezone.utc).isoformat()}
 
 
-async def run_validation_job(asset_id: str, org_id: str, profile_result: dict | None = None) -> dict:
-    """Run rule validation on a dataset using profiling results."""
+async def run_schema_check(
+    asset_id: str,
+    org_id: str,
+    current_profile: dict,
+    previous_profile: dict | None = None,
+    db: AsyncSession | None = None,
+) -> dict:
+    """Detect schema changes between profiling runs."""
+    logger.info("Running schema check for asset %s", asset_id)
+
+    current_columns = current_profile.get("columns", [])
+    if not current_columns:
+        return {"has_changes": False, "changes": [], "schema_hash": ""}
+
+    if not previous_profile or not previous_profile.get("columns"):
+        return {
+            "has_changes": False,
+            "changes": [],
+            "schema_hash": compute_schema_hash(current_columns),
+            "note": "first profiling run, no previous schema to compare",
+        }
+
+    previous_columns = previous_profile["columns"]
+    report = detect_schema_changes(previous_columns, current_columns, compute_schema_hash(previous_columns))
+
+    downstream: list[uuid.UUID] = []
+    if report.has_changes and db is not None:
+        asset = await db.get(Asset, uuid.UUID(asset_id))
+        downstream = await record_schema_changes(db, uuid.UUID(org_id), asset, report)
+
+    return {
+        "has_changes": report.has_changes,
+        "schema_hash": report.schema_hash,
+        "breaking": report.breaking_count,
+        "non_breaking": report.non_breaking_count,
+        "downstream_flagged": [str(a) for a in downstream],
+        "changes": [
+            {
+                "type": c.change_type,
+                "column": c.column_name,
+                "previous": c.previous_value,
+                "current": c.current_value,
+                "severity": c.severity,
+            }
+            for c in report.changes
+        ],
+    }
+
+
+async def run_drift_check(
+    asset_id: str,
+    org_id: str,
+    current_profile: dict,
+    reference_profile: dict | None = None,
+    db: AsyncSession | None = None,
+) -> dict:
+    """Detect distribution drift between reference and current profiles."""
+    logger.info("Running drift check for asset %s", asset_id)
+
+    if not reference_profile or not reference_profile.get("columns") or not current_profile.get("columns"):
+        return {"has_drift": False, "columns": [], "note": "no reference profile available"}
+
+    report = detect_drift_from_profiles(reference_profile, current_profile)
+    if db is not None:
+        asset = await db.get(Asset, uuid.UUID(asset_id))
+        await record_drift(db, uuid.UUID(org_id), asset, report)
+
+    return drift_report_to_dict(report)
+
+
+async def run_validation_job(
+    asset_id: str,
+    org_id: str,
+    profile_result: dict | None = None,
+    db: AsyncSession | None = None,
+    previous_columns: list[dict] | None = None,
+) -> dict:
+    """Run the asset's enabled rules through the rule engine and store the results."""
     logger.info("Running validation job for asset %s", asset_id)
+    empty = {"total_rules": 0, "passed": 0, "failed": 0, "error": 0}
+    if db is None:
+        return empty
 
-    total_rules = 0
-    passed = 0
-    failed = 0
+    asset = await db.get(Asset, uuid.UUID(asset_id))
+    result = await db.execute(
+        select(Rule).where(Rule.asset_id == uuid.UUID(asset_id), Rule.enabled.is_(True))
+    )
+    rules = list(result.scalars().all())
+    if asset is None or not rules:
+        return empty
 
-    if profile_result and profile_result.get("columns"):
-        for col in profile_result["columns"]:
-            total_rules += 1
-            if col.get("null_pct", 0) < 5.0:
-                passed += 1
-            else:
-                failed += 1
-
-            if col.get("unique_pct", 0) > 50.0:
-                total_rules += 1
-                passed += 1
-            else:
-                total_rules += 1
-                failed += 1
-
-    return {"total_rules": total_rules, "passed": passed, "failed": failed}
+    run, _ = await run_rules(db, uuid.UUID(org_id), asset, rules, profile_result, previous_columns)
+    return {"total_rules": run.total_rules, "passed": run.passed, "failed": run.failed, "error": run.error}
 
 
 async def run_anomaly_detection(profile_result: dict | None = None) -> dict:
@@ -114,34 +184,64 @@ async def generate_report_job(asset_id: str, org_id: str, report_format: str = "
     logger.info("Generating %s report for asset %s", report_format, asset_id)
 
 
-async def run_full_pipeline(asset_id: str, org_id: str, db: AsyncSession | None = None) -> dict:
-    """Run the complete processing pipeline: PROFILE → VALIDATE → DETECT → ALERT → REPORT."""
+async def run_full_pipeline(
+    asset_id: str,
+    org_id: str,
+    db: AsyncSession | None = None,
+    reference_profile: dict | None = None,
+) -> dict:
+    """Run the complete pipeline: PROFILE → SCHEMA_CHECK → DRIFT → VALIDATE → DETECT → TRUST_SCORE.
+
+    The reference for schema and drift checks is the previous profiling snapshot
+    unless ``reference_profile`` is given. The caller commits the session.
+    """
     logger.info("Starting full pipeline for asset %s", asset_id)
 
-    profile = await run_profiling_job(asset_id, org_id, db)
-    validation = await run_validation_job(asset_id, org_id, profile)
+    asset = await db.get(Asset, uuid.UUID(asset_id)) if db is not None else None
+    asset_type = asset.asset_type if asset else "unknown"
+
+    if asset is not None and reference_profile is None:
+        snapshots = await data_access.recent_snapshots(db, asset.id, 1)
+        reference_profile = snapshots[0].columns_json if snapshots else None
+
+    started = time.monotonic()
+    try:
+        profile = await run_profiling_job(asset_id, org_id, db)
+    except Exception:
+        profiling_job_duration_seconds.labels(asset_type, "failed").observe(time.monotonic() - started)
+        raise
+    profiling_job_duration_seconds.labels(asset_type, "completed").observe(time.monotonic() - started)
+
+    if not profile["columns"]:
+        return {"profile": profile, "skipped": "no profiling data available for this asset"}
+
+    schema = await run_schema_check(asset_id, org_id, profile, reference_profile, db)
+    drift = await run_drift_check(asset_id, org_id, profile, reference_profile, db)
+
+    if asset is not None:
+        await data_access.save_snapshot(db, uuid.UUID(org_id), asset, profile, schema["schema_hash"])
+        asset.row_count = profile["row_count"]
+
+    previous_columns = (reference_profile or {}).get("columns")
+    validation = await run_validation_job(asset_id, org_id, profile, db, previous_columns)
     anomaly = await run_anomaly_detection(profile)
     await check_alerts_job(org_id)
 
-    trust = calculate_trust_score(
-        null_count=sum(c.get("null_count", 0) for c in profile.get("columns", [])),
-        total_rows=profile.get("row_count", 0) * max(profile.get("column_count", 1), 1),
-        rules_passed=validation.get("passed", 0),
-        rules_total=validation.get("total_rules", 0),
-        anomaly_free_points=max(0, len(profile.get("columns", [])) - anomaly.get("anomalies_found", 0)),
-        total_anomaly_points=max(len(profile.get("columns", [])), 1),
-    )
+    for severity in ("warning", "critical"):
+        anomaly_detected_total.labels(severity, asset_type).inc(anomaly.get("summary", {}).get(severity, 0))
 
-    result = {
-        "profile": profile,
+    trust = await update_trust_score(db, asset, profile) if asset is not None else None
+
+    if asset and trust:
+        trust_score_current.labels(asset_id, asset.domain or "unassigned").set(trust.get("overall", 0))
+
+    logger.info("Full pipeline completed for asset %s", asset_id)
+    summary = {**profile, "columns": [{k: v for k, v in c.items() if k != "sample"} for c in profile["columns"]]}
+    return {
+        "profile": summary,
+        "schema_check": schema,
+        "drift": drift,
         "validation": validation,
         "anomaly_detection": anomaly,
-        "trust_score": {
-            "overall": trust.overall,
-            "status": trust.status.value,
-            "dimensions": [{"name": d.name, "score": d.score} for d in trust.dimensions],
-        },
+        "trust_score": trust,
     }
-
-    logger.info("Full pipeline completed for asset %s — trust score: %.1f", asset_id, trust.overall)
-    return result

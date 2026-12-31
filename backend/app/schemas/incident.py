@@ -1,12 +1,12 @@
 import uuid
 from datetime import datetime
 
-from pydantic import BaseModel, Field
+from pydantic import Field
 
-from app.schemas.common import ORMBase
+from app.schemas.common import ORMBase, RequestModel
 
 
-class IncidentCreate(BaseModel):
+class IncidentCreate(RequestModel):
     title: str = Field(max_length=500)
     description: str | None = None
     severity: str = Field(max_length=10)
@@ -15,7 +15,7 @@ class IncidentCreate(BaseModel):
     linked_asset_ids: list[uuid.UUID] = Field(default_factory=list)
 
 
-class IncidentUpdate(BaseModel):
+class IncidentUpdate(RequestModel):
     title: str | None = Field(None, max_length=500)
     description: str | None = None
     severity: str | None = None

@@ -1,12 +1,12 @@
 import uuid
 from datetime import datetime
 
-from pydantic import BaseModel, Field
+from pydantic import Field
 
-from app.schemas.common import ORMBase
+from app.schemas.common import ORMBase, RequestModel
 
 
-class RuleCreate(BaseModel):
+class RuleCreate(RequestModel):
     name: str = Field(max_length=255)
     description: str | None = None
     rule_type: str = Field(max_length=30)
@@ -16,7 +16,7 @@ class RuleCreate(BaseModel):
     parameters: dict = Field(default_factory=dict)
 
 
-class RuleUpdate(BaseModel):
+class RuleUpdate(RequestModel):
     name: str | None = Field(None, max_length=255)
     description: str | None = None
     severity: str | None = Field(None, max_length=10)

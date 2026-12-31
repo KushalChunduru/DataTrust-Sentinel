@@ -1,11 +1,19 @@
+import asyncio
+import logging
+import time
 from datetime import datetime, timezone
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request, Response
 from sqlalchemy import text
 
 from app.database import async_session_factory
+from app.scheduler.scheduler import scheduler
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
+
+VERSION = "0.1.0"
+_start_time = time.monotonic()
 
 
 @router.get("/health")
@@ -14,23 +22,46 @@ async def health():
         "status": "ok",
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "service": "datatrust-sentinel-api",
-        "version": "0.1.0",
+        "version": VERSION,
     }
 
 
-@router.get("/health/ready")
-async def readiness():
-    checks = {}
-    try:
-        async with async_session_factory() as session:
-            await session.execute(text("SELECT 1"))
-        checks["database"] = "ok"
-    except Exception as e:
-        checks["database"] = f"error: {e}"
+async def _check_db() -> None:
+    async with async_session_factory() as session:
+        await session.execute(text("SELECT 1"))
 
-    all_ok = all(v == "ok" for v in checks.values())
+
+@router.get("/health/ready")
+async def readiness(request: Request, response: Response):
+    checks = {}
+
+    # This endpoint is public: log failures, but do not return connection details to the caller.
+    try:
+        await asyncio.wait_for(_check_db(), timeout=3)
+        checks["db"] = "ok"
+    except Exception:
+        logger.exception("Database readiness check failed")
+        checks["db"] = "error"
+
+    try:
+        await asyncio.wait_for(request.app.state.redis.ping(), timeout=3)
+        checks["redis"] = "ok"
+    except Exception:
+        checks["redis"] = "error"
+
+    checks["scheduler"] = "ok" if scheduler.running else "not_running"
+
+    if checks["db"] != "ok":
+        status = "unhealthy"
+        response.status_code = 503
+    elif all(value == "ok" for value in checks.values()):
+        status = "healthy"
+    else:
+        status = "degraded"
+
     return {
-        "status": "ok" if all_ok else "degraded",
+        "status": status,
         "checks": checks,
-        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "version": VERSION,
+        "uptime_seconds": round(time.monotonic() - _start_time, 1),
     }

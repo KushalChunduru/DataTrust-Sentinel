@@ -1,12 +1,12 @@
 import uuid
 from datetime import datetime
 
-from pydantic import BaseModel, Field
+from pydantic import Field
 
-from app.schemas.common import ORMBase
+from app.schemas.common import ORMBase, RequestModel
 
 
-class MonitorCreate(BaseModel):
+class MonitorCreate(RequestModel):
     name: str = Field(max_length=255)
     description: str | None = None
     asset_id: uuid.UUID
@@ -16,7 +16,7 @@ class MonitorCreate(BaseModel):
     alert_channel_ids: list[uuid.UUID] = Field(default_factory=list)
 
 
-class MonitorUpdate(BaseModel):
+class MonitorUpdate(RequestModel):
     name: str | None = Field(None, max_length=255)
     description: str | None = None
     cron_expression: str | None = Field(None, max_length=100)

@@ -6,15 +6,16 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import cursor_params, get_default_org_id, get_session
+from app.api.deps import cursor_params, get_session
+from app.auth import require_permission
 from app.models.monitor import Monitor
-from app.schemas.common import CursorPage
+from app.schemas.common import CursorPage, RequestModel
 from app.schemas.monitor import MonitorResponse
 
 router = APIRouter()
 
 
-class ScheduledJobCreate(BaseModel):
+class ScheduledJobCreate(RequestModel):
     name: str = Field(max_length=255)
     asset_id: uuid.UUID
     job_type: str = Field(max_length=30)
@@ -37,11 +38,11 @@ class ScheduledJobResponse(BaseModel):
 
 @router.get("/jobs", response_model=CursorPage[MonitorResponse])
 async def list_scheduled_jobs(
+    user=require_permission("scheduler", "r"),
     pagination: dict = Depends(cursor_params),
     db: AsyncSession = Depends(get_session),
 ):
-    org_id = get_default_org_id()
-    query = select(Monitor).where(Monitor.org_id == org_id).order_by(Monitor.created_at.desc())
+    query = select(Monitor).where(Monitor.org_id == user.org_id).order_by(Monitor.created_at.desc())
     query = query.limit(pagination["limit"] + 1)
     result = await db.execute(query)
     items = list(result.scalars().all())
@@ -58,10 +59,9 @@ async def list_scheduled_jobs(
 
 
 @router.post("/jobs", response_model=MonitorResponse, status_code=201)
-async def create_scheduled_job(body: ScheduledJobCreate, db: AsyncSession = Depends(get_session)):
-    org_id = get_default_org_id()
+async def create_scheduled_job(body: ScheduledJobCreate, _auth=require_permission("scheduler", "c"), db: AsyncSession = Depends(get_session)):
     monitor = Monitor(
-        org_id=org_id,
+        org_id=_auth.org_id,
         name=body.name,
         asset_id=body.asset_id,
         cron_expression=body.cron_expression,
@@ -77,6 +77,7 @@ async def create_scheduled_job(body: ScheduledJobCreate, db: AsyncSession = Depe
 @router.post("/jobs/{job_id}/trigger", status_code=202)
 async def trigger_manual_run(
     job_id: uuid.UUID,
+    _auth=require_permission("scheduler", "u"),
     db: AsyncSession = Depends(get_session),
 ):
     monitor = await db.get(Monitor, job_id)
@@ -89,7 +90,7 @@ async def trigger_manual_run(
 
 
 @router.delete("/jobs/{job_id}", status_code=204)
-async def delete_scheduled_job(job_id: uuid.UUID, db: AsyncSession = Depends(get_session)):
+async def delete_scheduled_job(job_id: uuid.UUID, _auth=require_permission("scheduler", "d"), db: AsyncSession = Depends(get_session)):
     monitor = await db.get(Monitor, job_id)
     if not monitor:
         raise HTTPException(status_code=404, detail="Scheduled job not found")

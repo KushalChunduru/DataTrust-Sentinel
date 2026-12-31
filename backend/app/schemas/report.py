@@ -3,10 +3,10 @@ from datetime import datetime
 
 from pydantic import BaseModel, Field
 
-from app.schemas.common import ORMBase
+from app.schemas.common import RequestModel
 
 
-class ReportRequest(BaseModel):
+class ReportRequest(RequestModel):
     asset_id: uuid.UUID
     report_type: str = Field(default="full", pattern="^(full|trust_score|anomaly_summary|profiling)$")
     format: str = Field(default="json", pattern="^(json|html|pdf)$")

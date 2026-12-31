@@ -1,19 +1,19 @@
 import uuid
 from datetime import datetime
 
-from pydantic import BaseModel, Field
+from pydantic import Field
 
-from app.schemas.common import ORMBase
+from app.schemas.common import ORMBase, RequestModel
 
 
-class SourceCreate(BaseModel):
+class SourceCreate(RequestModel):
     name: str = Field(max_length=255)
     description: str | None = None
     source_type: str = Field(max_length=50)
     connection_params: dict = Field(default_factory=dict)
 
 
-class SourceUpdate(BaseModel):
+class SourceUpdate(RequestModel):
     name: str | None = Field(None, max_length=255)
     description: str | None = None
     source_type: str | None = Field(None, max_length=50)

@@ -4,6 +4,8 @@ Usage: python -m scripts.seed_data
 """
 
 import asyncio
+import hashlib
+import json
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -175,7 +177,7 @@ async def seed(db_url: str) -> None:
 
     async with async_session() as session:
         async with session.begin():
-            existing = await session.execute(text("SELECT COUNT(*) FROM organization"))
+            existing = await session.execute(text("SELECT COUNT(*) FROM source"))
             if existing.scalar() > 0:
                 print("Database already seeded. Skipping.")
                 return
@@ -184,6 +186,7 @@ async def seed(db_url: str) -> None:
             await session.execute(text("""
                 INSERT INTO organization (id, name, slug, settings) VALUES
                 (:id, :name, :slug, :settings)
+                ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, slug = EXCLUDED.slug
             """), {"id": str(ORG_ID), "name": "DataTrust Demo", "slug": "datatrust-demo", "settings": "{}"})
 
             # Roles
@@ -207,7 +210,6 @@ async def seed(db_url: str) -> None:
 
             # Sources
             for s in SOURCES:
-                import json
                 await session.execute(text("""
                     INSERT INTO source (id, org_id, name, description, source_type, connection_params, status) VALUES
                     (:id, :org_id, :name, :desc, :stype, :params, 'active')
@@ -257,7 +259,6 @@ async def seed(db_url: str) -> None:
 
             # Rules
             for r_idx, (rname, rtype, severity, asset_offset, params) in enumerate(RULES):
-                import json
                 await session.execute(text("""
                     INSERT INTO rule (id, org_id, name, rule_type, severity, asset_id, parameters, enabled) VALUES
                     (:id, :org_id, :name, :rtype, :severity, :aid, :params, true)
@@ -300,6 +301,321 @@ async def seed(db_url: str) -> None:
                     "created": NOW - timedelta(days=i_idx),
                 })
 
+            # Sensitivity Labels
+            SENSITIVITY_LABELS = [
+                {"id": _id(8001), "name": "Public", "category": "Public", "regulation": None},
+                {"id": _id(8002), "name": "Internal", "category": "Internal", "regulation": "GDPR"},
+                {"id": _id(8003), "name": "Confidential", "category": "Confidential", "regulation": "GDPR,DPDP Act 2023"},
+                {"id": _id(8004), "name": "Restricted", "category": "Restricted", "regulation": "GDPR,DPDP Act 2023,HIPAA,PCI DSS"},
+            ]
+            for sl in SENSITIVITY_LABELS:
+                await session.execute(text("""
+                    INSERT INTO sensitivity_label (id, org_id, name, category, regulation) VALUES
+                    (:id, :org_id, :name, :category, :regulation)
+                """), {
+                    "id": str(sl["id"]), "org_id": str(ORG_ID),
+                    "name": sl["name"], "category": sl["category"], "regulation": sl["regulation"],
+                })
+
+            # Job for classification results
+            classification_job_id = _id(9001)
+            await session.execute(text("""
+                INSERT INTO job (id, org_id, job_type, status) VALUES (:id, :org_id, 'classification_scan', 'completed')
+            """), {"id": str(classification_job_id), "org_id": str(ORG_ID)})
+
+            # Columns on other assets that hold sensitive data
+            EXTRA_COLUMNS = [
+                (3, "card_number", "varchar(19)"),
+                (3, "billing_email", "varchar(320)"),
+                (5, "ssn", "varchar(11)"),
+                (5, "salary", "numeric(12,2)"),
+                (30, "contact_email", "varchar(320)"),
+                (30, "mobile_phone", "varchar(20)"),
+            ]
+            for col_idx, (asset_idx, cname, ctype) in enumerate(EXTRA_COLUMNS):
+                await session.execute(text("""
+                    INSERT INTO "column" (id, asset_id, name, data_type, ordinal_position, is_nullable, is_primary_key)
+                    VALUES (:id, :aid, :name, :dtype, :pos, true, false)
+                """), {
+                    "id": str(_id(5200 + col_idx)), "aid": str(asset_ids[asset_idx]),
+                    "name": cname, "dtype": ctype, "pos": col_idx + 1,
+                })
+
+            # Classification results: (asset index, column id, label id, confidence, detected type)
+            CLASSIFICATIONS = [
+                (1, 5101, 8003, 0.97, "email"),
+                (1, 5102, 8002, 0.91, "name"),
+                (1, 5103, 8002, 0.91, "name"),
+                (1, 5104, 8003, 0.95, "phone"),
+                (1, 5105, 8003, 0.93, "dob"),
+                (1, 5106, 8003, 0.88, "address"),
+                (0, 5006, 8003, 0.86, "address"),
+                (0, 5007, 8003, 0.86, "address"),
+                (0, 5008, 8004, 0.62, "card_number"),
+                (3, 5200, 8004, 0.99, "card_number"),
+                (3, 5201, 8003, 0.92, "email"),
+                (5, 5202, 8004, 0.96, "ssn"),
+                (5, 5203, 8004, 0.84, "financial"),
+                (30, 5204, 8003, 0.90, "email"),
+                (30, 5205, 8003, 0.89, "phone"),
+            ]
+            label_names = {int(str(sl["id"])[-12:]): sl["name"] for sl in SENSITIVITY_LABELS}
+            for cls_idx, (asset_idx, column_no, label_no, confidence, dtype) in enumerate(CLASSIFICATIONS):
+                await session.execute(text("""
+                    INSERT INTO classification (id, asset_id, column_id, job_id, label_id, confidence, engine) VALUES
+                    (:id, :aid, :col_id, :job_id, :label_id, :confidence, :engine)
+                """), {
+                    "id": str(_id(8200 + cls_idx)), "aid": str(asset_ids[asset_idx]),
+                    "col_id": str(_id(column_no)), "job_id": str(classification_job_id),
+                    "label_id": str(_id(label_no)), "confidence": confidence,
+                    "engine": f"name:{dtype}",
+                })
+                await session.execute(
+                    text('UPDATE "column" SET sensitivity_label = :label WHERE id = :id'),
+                    {"label": label_names[label_no], "id": str(_id(column_no))},
+                )
+
+            # Lineage Edges (15 edges forming a DAG: sources → transforms → tables → ML → dashboard)
+            # DAG: 3 sources → 3 staging transforms → 4 core tables → 2 ML models → 1 dashboard
+            # Using asset_ids indices from TABLES list
+            LINEAGE_EDGES = [
+                # Raw sources → staging transforms (analytics views)
+                (asset_ids[0], asset_ids[10], "transform"),    # orders → daily_revenue
+                (asset_ids[1], asset_ids[11], "transform"),    # customers → customer_segments
+                (asset_ids[2], asset_ids[12], "transform"),    # products → product_performance
+                (asset_ids[4], asset_ids[13], "transform"),    # inventory → inventory_forecast
+                (asset_ids[5], asset_ids[14], "transform"),    # employees → employee_metrics
+                # Core tables feeding into analytics
+                (asset_ids[3], asset_ids[10], "transform"),    # payments → daily_revenue
+                (asset_ids[0], asset_ids[12], "transform"),    # orders → product_performance
+                (asset_ids[1], asset_ids[27], "transform"),    # customers → conversions
+                # Analytics → ML models
+                (asset_ids[11], asset_ids[44], "ml_input"),    # customer_segments → churn_prediction
+                (asset_ids[10], asset_ids[45], "ml_input"),    # daily_revenue → ltv_model
+                (asset_ids[27], asset_ids[45], "ml_input"),    # conversions → ltv_model
+                (asset_ids[11], asset_ids[45], "ml_input"),    # customer_segments → ltv_model
+                # ML models → reporting dashboard
+                (asset_ids[44], asset_ids[38], "report"),      # churn_prediction → financial_summary
+                (asset_ids[45], asset_ids[38], "report"),      # ltv_model → financial_summary
+                # Cross-source lineage
+                (asset_ids[15], asset_ids[26], "transform"),   # clickstream → web_sessions
+            ]
+            for e_idx, (src_id, tgt_id, etype) in enumerate(LINEAGE_EDGES):
+                await session.execute(text("""
+                    INSERT INTO lineage_edge (id, source_asset_id, target_asset_id, edge_type, job_facet) VALUES
+                    (:id, :src, :tgt, :etype, :facet)
+                """), {
+                    "id": str(_id(8300 + e_idx)), "src": str(src_id), "tgt": str(tgt_id),
+                    "etype": etype,
+                    "facet": json.dumps({"pipeline": "nightly_etl", "schedule": "0 2 * * *"}),
+                })
+
+            # Audit Events (30+ entries)
+            AUDIT_ACTIONS = [
+                ("user.login", "user", _id(201), "Login from 192.168.1.10"),
+                ("user.login", "user", _id(202), "Login from 10.0.0.42"),
+                ("user.login", "user", _id(203), "Login from 172.16.0.5"),
+                ("user.login", "user", _id(204), "Login from 192.168.1.15"),
+                ("user.login", "user", _id(205), "Login from 10.0.0.88"),
+                ("rule.create", "rule", _id(201), "Created rule: Not Null: customer_id"),
+                ("rule.create", "rule", _id(201), "Created rule: Unique: order_id"),
+                ("rule.create", "rule", _id(202), "Created rule: Pattern: email format"),
+                ("rule.update", "rule", _id(203), "Updated severity to critical"),
+                ("rule.delete", "rule", _id(201), "Deleted deprecated rule"),
+                ("scan.trigger", "source", _id(203), "Manual scan triggered for Production PostgreSQL"),
+                ("scan.trigger", "source", _id(206), "Manual scan triggered for Analytics Snowflake"),
+                ("scan.complete", "source", _id(203), "Scan completed: 50 assets discovered"),
+                ("scan.trigger", "source", _id(202), "Scheduled scan for Data Lake S3"),
+                ("incident.create", "incident", _id(201), "Created incident: Null Rate Spike"),
+                ("incident.assign", "incident", _id(201), "Assigned incident to James Lee"),
+                ("incident.update", "incident", _id(202), "Changed status to investigating"),
+                ("incident.resolve", "incident", _id(204), "Resolved: HR Survey freshness issue"),
+                ("classification.scan", "asset", _id(205), "Classification scan on customers table"),
+                ("classification.override", "classification", _id(205), "Override: email → Confidential"),
+                ("alert.configure", "alert_channel", _id(201), "Configured Slack alert channel"),
+                ("alert.configure", "alert_channel", _id(201), "Configured PagerDuty integration"),
+                ("source.create", "source", _id(206), "Added BigQuery Analytics source"),
+                ("source.update", "source", _id(203), "Updated connection params for PostgreSQL"),
+                ("source.test", "source", _id(203), "Connection test successful"),
+                ("domain.create", "domain", _id(201), "Created domain: Finance"),
+                ("domain.create", "domain", _id(202), "Created domain: Customer"),
+                ("user.role_change", "user", _id(201), "Assigned Data Steward role to Priya"),
+                ("report.generate", "report", _id(205), "Generated compliance report Q4"),
+                ("report.export", "report", _id(201), "Exported trust score report as PDF"),
+                ("monitor.create", "monitor", _id(203), "Created monitor for orders freshness"),
+                ("user.login", "user", _id(206), "Login from 192.168.1.22"),
+                ("user.login", "user", _id(207), "Login from 10.0.0.100"),
+            ]
+            prev_hash = "0" * 64
+            # Inserted oldest first so that prev_hash follows time order.
+            for ae_idx, (action, rtype, actor_id, desc) in enumerate(AUDIT_ACTIONS):
+                row_data = f"{prev_hash}:{action}:{rtype}:{actor_id}:{desc}:{ae_idx}"
+                row_hash = hashlib.sha256(row_data.encode()).hexdigest()
+                await session.execute(text("""
+                    INSERT INTO audit_event (id, org_id, timestamp, actor_id, action, resource_type, resource_id, changes, prev_hash, row_hash) VALUES
+                    (:id, :org_id, :ts, :actor, :action, :rtype, :rid, :changes, :prev, :hash)
+                """), {
+                    "id": str(_id(8400 + ae_idx)), "org_id": str(ORG_ID),
+                    "ts": NOW - timedelta(hours=(len(AUDIT_ACTIONS) - ae_idx) * 2),
+                    "actor": str(actor_id), "action": action,
+                    "rtype": rtype, "rid": str(_id(8400 + ae_idx)),
+                    "changes": json.dumps({"description": desc}),
+                    "prev": prev_hash, "hash": row_hash,
+                })
+                prev_hash = row_hash
+
+            # Domains (5 domains with assets distributed)
+            DOMAIN_DEFS = [
+                (_id(8500), "Finance", "Sarah Chen", "Financial data assets and reporting", {"completeness": 0.25, "accuracy": 0.25, "consistency": 0.15, "timeliness": 0.15, "uniqueness": 0.10, "validity": 0.10}),
+                (_id(8501), "Customer", "James Lee", "Customer-facing data and segmentation", {"completeness": 0.20, "accuracy": 0.20, "consistency": 0.20, "timeliness": 0.15, "uniqueness": 0.15, "validity": 0.10}),
+                (_id(8502), "Analytics", "Emily Davis", "Analytics warehouse and ML models", {"completeness": 0.15, "accuracy": 0.20, "consistency": 0.15, "timeliness": 0.20, "uniqueness": 0.15, "validity": 0.15}),
+                (_id(8503), "HR", "Mike Johnson", "Human resources and employee data", {"completeness": 0.20, "accuracy": 0.20, "consistency": 0.15, "timeliness": 0.10, "uniqueness": 0.20, "validity": 0.15}),
+                (_id(8504), "Operations", "Priya Sharma", "Supply chain and inventory management", {"completeness": 0.15, "accuracy": 0.15, "consistency": 0.20, "timeliness": 0.20, "uniqueness": 0.15, "validity": 0.15}),
+            ]
+            for dom_id, dname, downer, ddesc, dweights in DOMAIN_DEFS:
+                await session.execute(text("""
+                    INSERT INTO domain (id, org_id, name, owner, description, dimension_weights) VALUES
+                    (:id, :org_id, :name, :owner, :desc, :weights)
+                """), {
+                    "id": str(dom_id), "org_id": str(ORG_ID),
+                    "name": dname, "owner": downer, "desc": ddesc,
+                    "weights": json.dumps(dweights),
+                })
+
+            # Domain-Asset assignments
+            DOMAIN_ASSETS = {
+                _id(8500): [0, 3, 9, 10, 23, 35, 38, 39, 45],       # Finance
+                _id(8501): [1, 11, 15, 18, 25, 26, 28, 29, 42, 44],  # Customer
+                _id(8502): [10, 11, 12, 13, 14, 26, 27, 28, 44, 45], # Analytics
+                _id(8503): [5, 6, 14, 36],                            # HR
+                _id(8504): [2, 4, 7, 8, 13, 24, 37, 41],             # Operations
+            }
+            da_counter = 0
+            for dom_id, asset_indices in DOMAIN_ASSETS.items():
+                for aidx in asset_indices:
+                    if aidx < len(asset_ids):
+                        await session.execute(text("""
+                            INSERT INTO domain_asset (id, domain_id, asset_id) VALUES (:id, :did, :aid)
+                        """), {
+                            "id": str(_id(8600 + da_counter)),
+                            "did": str(dom_id), "aid": str(asset_ids[aidx]),
+                        })
+                        da_counter += 1
+
+            # Validation runs and results: an older clean run, then the latest one with failures
+            FAILING_RULES = {0: ("23.4% null", "< 1% null"), 5: ("72h old", "< 24h"), 10: ("stddev 3.8", "< 3")}
+            rules_by_asset: dict[int, list[int]] = {}
+            for r_idx, rule in enumerate(RULES):
+                rules_by_asset.setdefault(rule[3], []).append(r_idx)
+
+            run_no = 0
+            result_no = 0
+            for days_ago, include_failures in ((1, False), (0, True)):
+                run_at = NOW - timedelta(days=days_ago)
+                for asset_idx, rule_indices in rules_by_asset.items():
+                    job_id = _id(9100 + run_no)
+                    run_id = _id(9200 + run_no)
+                    failed = sum(1 for r in rule_indices if include_failures and r in FAILING_RULES)
+                    await session.execute(text("""
+                        INSERT INTO job (id, org_id, job_type, status, created_at, completed_at)
+                        VALUES (:id, :org_id, 'validation', 'completed', :at, :at)
+                    """), {"id": str(job_id), "org_id": str(ORG_ID), "at": run_at})
+                    await session.execute(text("""
+                        INSERT INTO validation_run (id, job_id, asset_id, total_rules, passed, failed, error, created_at)
+                        VALUES (:id, :job, :aid, :total, :passed, :failed, 0, :at)
+                    """), {
+                        "id": str(run_id), "job": str(job_id), "aid": str(asset_ids[asset_idx]),
+                        "total": len(rule_indices), "passed": len(rule_indices) - failed,
+                        "failed": failed, "at": run_at,
+                    })
+                    for r_idx in rule_indices:
+                        is_failure = include_failures and r_idx in FAILING_RULES
+                        observed, expected = FAILING_RULES[r_idx] if is_failure else (None, None)
+                        await session.execute(text("""
+                            INSERT INTO validation_result
+                            (id, validation_run_id, rule_id, rule_version, status, observed_value, expected_value, created_at)
+                            VALUES (:id, :run, :rule, 1, :status, :observed, :expected, :at)
+                        """), {
+                            "id": str(_id(9300 + result_no)), "run": str(run_id),
+                            "rule": str(_id(3000 + r_idx)),
+                            "status": "failed" if is_failure else "passed",
+                            "observed": observed, "expected": expected, "at": run_at,
+                        })
+                        result_no += 1
+                    run_no += 1
+
+            # Metric timeseries and trust score history, 30 daily points per asset
+            METRICS = [
+                (_id(9400), "row_count", "Row Count", "rows", "volume"),
+                (_id(9401), "null_rate", "Null Rate", "percent", "quality"),
+                (_id(9402), "trust_score", "Trust Score", "score", "quality"),
+            ]
+            for def_id, name, display, unit, pillar in METRICS:
+                await session.execute(text("""
+                    INSERT INTO metric_definition (id, name, display_name, unit, pillar, level, exact_or_approx)
+                    VALUES (:id, :name, :display, :unit, :pillar, 'table', 'exact')
+                """), {"id": str(def_id), "name": name, "display": display, "unit": unit, "pillar": pillar})
+
+            points = []
+            for asset_idx, table in enumerate(TABLES):
+                score = (await session.execute(
+                    text("SELECT quality_score FROM asset WHERE id = :id"), {"id": str(asset_ids[asset_idx])}
+                )).scalar()
+                rows = table[4] or 100000
+                for days_ago in range(30):
+                    wobble = ((asset_idx + days_ago) % 7) - 3
+                    values = (
+                        round(rows * (1 - days_ago * 0.002 + wobble * 0.001)),
+                        round(max(0.0, 1.0 + wobble * 0.2), 2),
+                        round(min(100.0, max(0.0, score + (wobble * 0.5 if days_ago else 0))), 1),
+                    )
+                    for (def_id, *_), value in zip(METRICS, values):
+                        points.append({
+                            "id": str(uuid.uuid5(def_id, f"{asset_idx}:{days_ago}")),
+                            "aid": str(asset_ids[asset_idx]), "mdef": str(def_id),
+                            "value": float(value), "at": NOW - timedelta(days=days_ago),
+                        })
+            await session.execute(text("""
+                INSERT INTO metric_value (id, asset_id, metric_def_id, value, measured_at)
+                VALUES (:id, :aid, :mdef, :value, :at)
+            """), points)
+
+            # Schema changes, recorded as before/after snapshots per asset
+            SCHEMA_CHANGES = [
+                (0, {"channel": "varchar(20)"}, {}),
+                (1, {"date_of_birth": "date"}, {"date_of_birth": "varchar(10)"}),
+                (2, {}, {"legacy_sku": "varchar(40)"}),
+            ]
+            scan_job_id = _id(9500)
+            await session.execute(text("""
+                INSERT INTO job (id, org_id, job_type, status) VALUES (:id, :org_id, 'source_scan', 'completed')
+            """), {"id": str(_id(9501)), "org_id": str(ORG_ID)})
+            await session.execute(text("""
+                INSERT INTO scan_job (id, source_id, job_id, assets_discovered) VALUES (:id, :sid, :job, 3)
+            """), {"id": str(scan_job_id), "sid": str(_id(101)), "job": str(_id(9501))})
+
+            base_columns = {
+                0: {c[0]: c[1] for c in COLUMNS_FOR_ORDERS},
+                1: {c[0]: c[1] for c in COLUMNS_FOR_CUSTOMERS},
+                2: {"product_id": "bigint", "title": "varchar(200)", "price": "numeric(10,2)"},
+            }
+            for change_idx, (asset_idx, added, previous) in enumerate(SCHEMA_CHANGES):
+                after = {**base_columns[asset_idx], **added}
+                before = {k: v for k, v in after.items() if k not in added or k in previous}
+                before.update(previous)
+                if asset_idx == 2:
+                    after = base_columns[asset_idx]
+                for version, (columns, days_ago) in enumerate(((before, 7), (after, 1))):
+                    body = json.dumps(columns, sort_keys=True)
+                    await session.execute(text("""
+                        INSERT INTO schema_snapshot (id, asset_id, scan_job_id, schema_hash, columns_json, captured_at)
+                        VALUES (:id, :aid, :scan, :hash, :columns, :at)
+                    """), {
+                        "id": str(_id(9600 + change_idx * 2 + version)), "aid": str(asset_ids[asset_idx]),
+                        "scan": str(scan_job_id), "hash": hashlib.sha256(body.encode()).hexdigest(),
+                        "columns": body, "at": NOW - timedelta(days=days_ago),
+                    })
+
             # Alert channels
             channels = [
                 ("Slack #data-alerts", "slack", {"webhook_url": "https://hooks.slack.com/services/xxx"}),
@@ -307,7 +623,6 @@ async def seed(db_url: str) -> None:
                 ("Email — Data Team", "email", {"to": ["data-team@acme.com"]}),
             ]
             for ch_idx, (name, ch_type, config) in enumerate(channels):
-                import json
                 await session.execute(text("""
                     INSERT INTO alert_channel (id, org_id, name, channel_type, configuration, enabled) VALUES
                     (:id, :org_id, :name, :ctype, :config, true)
@@ -319,7 +634,12 @@ async def seed(db_url: str) -> None:
         print(f"Seeded: 1 org, {len(OWNERS)} users, {len(ROLES)} roles, "
               f"{len(SOURCES)} sources, {len(TABLES)} assets, "
               f"{len(RULES)} rules, {len(ANOMALIES)} anomalies, "
-              f"{len(incidents)} incidents, {len(channels)} alert channels")
+              f"{len(incidents)} incidents, {len(channels)} alert channels, "
+              f"4 sensitivity labels, {len(CLASSIFICATIONS)} classifications, "
+              f"{len(LINEAGE_EDGES)} lineage edges, {len(AUDIT_ACTIONS)} audit events, "
+              f"{len(DOMAIN_DEFS)} domains, {da_counter} domain-asset links, "
+              f"{result_no} validation results, {len(points)} metric points, "
+              f"{len(SCHEMA_CHANGES)} schema changes")
 
     await engine.dispose()
 

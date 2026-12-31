@@ -4,7 +4,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import cursor_params, get_default_org_id, get_session
+from app.api.deps import cursor_params, get_session
+from app.auth import require_permission
+from app.ml.feedback import get_model_performance
 from app.models.anomaly import Anomaly
 from app.schemas.anomaly import AnomalyAcknowledge, AnomalyResponse
 from app.schemas.common import CursorPage
@@ -12,16 +14,25 @@ from app.schemas.common import CursorPage
 router = APIRouter()
 
 
+@router.get("/ml/performance")
+async def ml_performance(
+    asset_id: uuid.UUID | None = Query(None),
+    _auth=require_permission("anomalies", "r"),
+    db: AsyncSession = Depends(get_session),
+):
+    return await get_model_performance(db, str(asset_id) if asset_id else None)
+
+
 @router.get("", response_model=CursorPage[AnomalyResponse])
 async def list_anomalies(
+    user=require_permission("anomalies", "r"),
     asset_id: uuid.UUID | None = Query(None),
     severity: str | None = Query(None),
     status: str | None = Query(None),
     pagination: dict = Depends(cursor_params),
     db: AsyncSession = Depends(get_session),
 ):
-    org_id = get_default_org_id()
-    query = select(Anomaly).where(Anomaly.org_id == org_id).order_by(Anomaly.detected_at.desc())
+    query = select(Anomaly).where(Anomaly.org_id == user.org_id).order_by(Anomaly.detected_at.desc())
 
     if asset_id:
         query = query.where(Anomaly.asset_id == asset_id)
@@ -55,7 +66,7 @@ async def list_anomalies(
 
 
 @router.get("/{anomaly_id}", response_model=AnomalyResponse)
-async def get_anomaly(anomaly_id: uuid.UUID, db: AsyncSession = Depends(get_session)):
+async def get_anomaly(anomaly_id: uuid.UUID, user=require_permission("anomalies", "r"), db: AsyncSession = Depends(get_session)):
     anomaly = await db.get(Anomaly, anomaly_id)
     if not anomaly:
         raise HTTPException(status_code=404, detail="Anomaly not found")
@@ -66,6 +77,7 @@ async def get_anomaly(anomaly_id: uuid.UUID, db: AsyncSession = Depends(get_sess
 async def acknowledge_anomaly(
     anomaly_id: uuid.UUID,
     body: AnomalyAcknowledge,
+    _auth=require_permission("anomalies", "u"),
     db: AsyncSession = Depends(get_session),
 ):
     anomaly = await db.get(Anomaly, anomaly_id)

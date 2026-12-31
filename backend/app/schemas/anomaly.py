@@ -1,9 +1,9 @@
 import uuid
 from datetime import datetime
 
-from pydantic import BaseModel, Field
+from pydantic import Field
 
-from app.schemas.common import ORMBase
+from app.schemas.common import ORMBase, RequestModel
 
 
 class AnomalyResponse(ORMBase):
@@ -23,11 +23,11 @@ class AnomalyResponse(ORMBase):
     detected_at: datetime
 
 
-class AnomalyAcknowledge(BaseModel):
+class AnomalyAcknowledge(RequestModel):
     status: str = Field(default="acknowledged", pattern="^(acknowledged|resolved)$")
 
 
-class AnomalyFeedbackCreate(BaseModel):
+class AnomalyFeedbackCreate(RequestModel):
     label: str = Field(max_length=20)
     comment: str | None = None
 
