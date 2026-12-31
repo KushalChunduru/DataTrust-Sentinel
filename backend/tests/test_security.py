@@ -42,8 +42,8 @@ def test_every_non_public_route_requires_a_user():
     assert unprotected == []
 
 
-def test_matrix_covers_nine_resources_and_five_roles():
-    assert len(PERMISSION_MATRIX) == 9
+def test_matrix_covers_every_resource_and_role():
+    assert len(PERMISSION_MATRIX) == 14
     assert all(set(roles) == set(ROLE_HIERARCHY) for roles in PERMISSION_MATRIX.values())
 
 
@@ -85,7 +85,7 @@ def test_logs_redact_secrets():
 
 def test_websocket_rejects_a_refresh_token():
     token, _ = create_refresh_token(uuid.uuid4(), uuid.uuid4())
-    with pytest.raises(WebSocketDisconnect):
+    with pytest.raises(WebSocketDisconnect):  # noqa: SIM117
         with TestClient(app).websocket_connect(f"/api/v1/ws/events?token={token}") as ws:
             ws.receive_json()
 
