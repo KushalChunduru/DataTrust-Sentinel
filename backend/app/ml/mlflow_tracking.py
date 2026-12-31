@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -162,5 +163,20 @@ def log_retune(asset_id: str, params: dict) -> None:
                     "previous_contamination": params["current_contamination"],
                 }
             )
+    except Exception:
+        logger.warning("MLflow logging failed", exc_info=True)
+
+
+def log_drift(asset_id: str, metrics: list[dict]) -> None:
+    """Record drift statistics when MLflow is installed; do nothing otherwise."""
+    mlflow = _get_mlflow()
+    if mlflow is None or not metrics:
+        return
+    try:
+        with mlflow.start_run(run_name=f"drift-{asset_id}"):
+            mlflow.log_param("asset_id", asset_id)
+            for metric in metrics:
+                name = re.sub(r"[^\w./ -]", "_", f"{metric['metric_name']}.{metric['column_name']}")[:250]
+                mlflow.log_metric(name, metric["value"])
     except Exception:
         logger.warning("MLflow logging failed", exc_info=True)

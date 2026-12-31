@@ -19,6 +19,7 @@ async def list_monitors(
     pagination: dict = Depends(cursor_params),
     db: AsyncSession = Depends(get_session),
 ):
+    """List monitors."""
     query = select(Monitor).where(Monitor.org_id == user.org_id).order_by(Monitor.created_at.desc())
     query = query.limit(pagination["limit"] + 1)
     result = await db.execute(query)
@@ -39,6 +40,7 @@ async def list_monitors(
 async def create_monitor(
     body: MonitorCreate, _auth=require_permission("scheduler", "c"), db: AsyncSession = Depends(get_session)
 ):
+    """Create a scheduled monitor for an asset."""
     monitor = Monitor(
         org_id=_auth.org_id,
         name=body.name,
@@ -59,6 +61,7 @@ async def create_monitor(
 async def get_monitor(
     monitor_id: uuid.UUID, user=require_permission("scheduler", "r"), db: AsyncSession = Depends(get_session)
 ):
+    """Get one monitor."""
     monitor = await db.get(Monitor, monitor_id)
     if not monitor:
         raise HTTPException(status_code=404, detail="Monitor not found")
@@ -72,6 +75,7 @@ async def update_monitor(
     _auth=require_permission("scheduler", "u"),
     db: AsyncSession = Depends(get_session),
 ):
+    """Update a monitor."""
     monitor = await db.get(Monitor, monitor_id)
     if not monitor:
         raise HTTPException(status_code=404, detail="Monitor not found")
@@ -88,6 +92,7 @@ async def update_monitor(
 async def delete_monitor(
     monitor_id: uuid.UUID, _auth=require_permission("scheduler", "d"), db: AsyncSession = Depends(get_session)
 ):
+    """Delete a monitor."""
     monitor = await db.get(Monitor, monitor_id)
     if not monitor:
         raise HTTPException(status_code=404, detail="Monitor not found")

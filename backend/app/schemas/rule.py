@@ -1,12 +1,26 @@
 import uuid
 from datetime import datetime
 
-from pydantic import Field
+from pydantic import ConfigDict, Field
 
 from app.schemas.common import ORMBase, RequestModel
 
 
 class RuleCreate(RequestModel):
+    model_config = ConfigDict(
+        json_schema_extra={
+            "examples": [
+                {
+                    "asset_id": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+                    "name": "Email is present",
+                    "rule_type": "not_null",
+                    "severity": "high",
+                    "definition": {"column": "email", "threshold": 0},
+                }
+            ]
+        }
+    )
+
     name: str = Field(max_length=255)
     description: str | None = None
     rule_type: str = Field(max_length=30)

@@ -8,8 +8,9 @@ from app.api.deps import cursor_params, get_session
 from app.auth import require_permission
 from app.ml.feedback import get_model_performance, record_feedback
 from app.models.anomaly import Anomaly
-from app.schemas.anomaly import AnomalyAcknowledge, AnomalyResponse
+from app.schemas.anomaly import AnomalyAcknowledge, AnomalyDetailResponse, AnomalyResponse, RelatedSchemaChange
 from app.schemas.common import CursorPage
+from app.services.anomaly_service import related_schema_changes
 
 router = APIRouter()
 ml_router = APIRouter()  # also served at /api/v1/ml
@@ -22,6 +23,7 @@ async def ml_performance(
     _auth=require_permission("anomalies", "r"),
     db: AsyncSession = Depends(get_session),
 ):
+    """Detector precision and false positive rate from steward feedback."""
     return await get_model_performance(db, str(asset_id) if asset_id else None)
 
 
@@ -34,6 +36,7 @@ async def list_anomalies(
     pagination: dict = Depends(cursor_params),
     db: AsyncSession = Depends(get_session),
 ):
+    """List anomalies with filters."""
     query = select(Anomaly).where(Anomaly.org_id == user.org_id).order_by(Anomaly.detected_at.desc())
 
     if asset_id:
@@ -67,14 +70,19 @@ async def list_anomalies(
     )
 
 
-@router.get("/{anomaly_id}", response_model=AnomalyResponse)
+@router.get("/{anomaly_id}", response_model=AnomalyDetailResponse)
 async def get_anomaly(
     anomaly_id: uuid.UUID, user=require_permission("anomalies", "r"), db: AsyncSession = Depends(get_session)
 ):
+    """Get an anomaly with recent schema changes on the asset and upstream of it."""
     anomaly = await db.get(Anomaly, anomaly_id)
     if not anomaly:
         raise HTTPException(status_code=404, detail="Anomaly not found")
-    return AnomalyResponse.model_validate(anomaly)
+    detail = AnomalyDetailResponse.model_validate(anomaly)
+    detail.related_schema_changes = [
+        RelatedSchemaChange.model_validate(change) for change in await related_schema_changes(db, anomaly)
+    ]
+    return detail
 
 
 @router.patch("/{anomaly_id}/acknowledge", response_model=AnomalyResponse)
@@ -84,6 +92,7 @@ async def acknowledge_anomaly(
     _auth=require_permission("anomalies", "u"),
     db: AsyncSession = Depends(get_session),
 ):
+    """Acknowledge or resolve an anomaly, optionally labelling it a true (TP) or false (FP) positive."""
     anomaly = await db.get(Anomaly, anomaly_id)
     if not anomaly:
         raise HTTPException(status_code=404, detail="Anomaly not found")

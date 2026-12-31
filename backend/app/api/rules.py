@@ -34,6 +34,7 @@ async def list_rules(
     pagination: dict = Depends(cursor_params),
     db: AsyncSession = Depends(get_session),
 ):
+    """List quality rules."""
     query = select(Rule).where(Rule.org_id == user.org_id).order_by(Rule.created_at.desc())
     if asset_id:
         query = query.where(Rule.asset_id == asset_id)
@@ -66,6 +67,7 @@ async def list_rules(
 async def create_rule(
     body: RuleCreate, _auth=require_permission("rules", "c"), db: AsyncSession = Depends(get_session)
 ):
+    """Create a quality rule on an asset or column."""
     rule = Rule(
         org_id=_auth.org_id,
         name=body.name,
@@ -176,6 +178,7 @@ async def create_from_template(
 
 @router.get("/{rule_id}", response_model=RuleResponse)
 async def get_rule(rule_id: uuid.UUID, user=require_permission("rules", "r"), db: AsyncSession = Depends(get_session)):
+    """Get one rule."""
     rule = await db.get(Rule, rule_id)
     if not rule:
         raise HTTPException(status_code=404, detail="Rule not found")
@@ -189,6 +192,7 @@ async def update_rule(
     _auth=require_permission("rules", "u"),
     db: AsyncSession = Depends(get_session),
 ):
+    """Update a rule; each change creates a new version."""
     rule = await db.get(Rule, rule_id)
     if not rule:
         raise HTTPException(status_code=404, detail="Rule not found")
@@ -217,6 +221,7 @@ async def update_rule(
 async def delete_rule(
     rule_id: uuid.UUID, _auth=require_permission("rules", "d"), db: AsyncSession = Depends(get_session)
 ):
+    """Delete a rule and its results."""
     rule = await db.get(Rule, rule_id)
     if not rule:
         raise HTTPException(status_code=404, detail="Rule not found")
@@ -231,6 +236,7 @@ async def get_rule_results(
     user=require_permission("rules", "r"),
     db: AsyncSession = Depends(get_session),
 ):
+    """Validation history of a rule."""
     result = await db.execute(
         select(ValidationResult)
         .where(ValidationResult.rule_id == rule_id)

@@ -1,7 +1,7 @@
 import uuid
 from datetime import date, datetime
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.schemas.common import ORMBase, RequestModel
 
@@ -23,6 +23,25 @@ class DimensionWeights(RequestModel):
 
 
 class DomainCreate(RequestModel):
+    model_config = ConfigDict(
+        json_schema_extra={
+            "examples": [
+                {
+                    "name": "Finance",
+                    "owner": "finance-data@example.com",
+                    "dimension_weights": {
+                        "accuracy": 0.2,
+                        "completeness": 0.2,
+                        "consistency": 0.15,
+                        "timeliness": 0.15,
+                        "validity": 0.15,
+                        "uniqueness": 0.15,
+                    },
+                }
+            ]
+        }
+    )
+
     name: str = Field(max_length=255)
     owner: str = Field(max_length=255)
     description: str | None = None

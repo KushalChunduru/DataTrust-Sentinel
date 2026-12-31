@@ -24,6 +24,7 @@ async def trigger_profiling(
     _auth=require_permission("sources", "c"),
     db: AsyncSession = Depends(get_session),
 ):
+    """Run the pipeline for an asset: profile, schema and drift checks, validation, detection and trust score."""
     asset = await db.get(Asset, asset_id)
     if not asset:
         raise HTTPException(status_code=404, detail="Asset not found")
@@ -50,6 +51,7 @@ async def list_profiling_runs(
     asset_id: uuid.UUID | None = None,
     db: AsyncSession = Depends(get_session),
 ):
+    """List profiling runs."""
     query = (
         select(Job)
         .where(Job.org_id == user.org_id, Job.job_type == "profile")
@@ -68,6 +70,7 @@ async def get_profiling_run(
     user=require_permission("sources", "r"),
     db: AsyncSession = Depends(get_session),
 ):
+    """Get one profiling run."""
     job = await db.get(Job, job_id)
     if not job or job.job_type != "profile":
         raise HTTPException(status_code=404, detail="Profiling run not found")
@@ -110,6 +113,7 @@ async def compare_runs(
     _auth=require_permission("sources", "r"),
     db: AsyncSession = Depends(get_session),
 ):
+    """Compare two profiling runs of the same asset, column by column."""
     return await _compare(db, run_a, run_b, sigmas)
 
 
@@ -121,5 +125,6 @@ async def compare_profiling_runs(
     _auth=require_permission("sources", "r"),
     db: AsyncSession = Depends(get_session),
 ):
+    """Compare two profiling runs given in the request body."""
     result = await _compare(db, job_id_a, job_id_b, significance_threshold)
     return {"job_id_a": str(job_id_a), "job_id_b": str(job_id_b), "diffs": result["diffs"]}

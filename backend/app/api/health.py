@@ -18,6 +18,7 @@ _start_time = time.monotonic()
 
 @router.get("/health")
 async def health():
+    """Liveness probe: the process is up."""
     return {
         "status": "ok",
         "timestamp": datetime.now(UTC).isoformat(),
@@ -33,6 +34,7 @@ async def _check_db() -> None:
 
 @router.get("/health/ready")
 async def readiness(request: Request, response: Response):
+    """Readiness probe covering the database, Redis and the scheduler. Reports shutting_down while draining."""
     checks = {}
 
     # This endpoint is public: log failures, but do not return connection details to the caller.

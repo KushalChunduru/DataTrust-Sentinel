@@ -123,6 +123,7 @@ async def generate_report(
     _auth=require_permission("reports", "c"),
     db: AsyncSession = Depends(get_session),
 ):
+    """Start generating a report in the background."""
     asset = await db.get(Asset, body.asset_id)
     if not asset:
         raise HTTPException(status_code=404, detail="Asset not found")
@@ -155,6 +156,7 @@ async def download_report(
     _auth=require_permission("reports", "r"),
     db: AsyncSession = Depends(get_session),
 ):
+    """Download a finished report."""
     job = await db.get(Job, report_id)
     if not job or job.job_type != "report" or job.org_id != _auth.org_id:
         raise HTTPException(status_code=404, detail="Report not found")
@@ -171,6 +173,7 @@ async def preview_report(
     format: str = Query("html", pattern="^(html|json|pdf)$"),
     db: AsyncSession = Depends(get_session),
 ):
+    """HTML preview of an asset report."""
     asset = await db.get(Asset, asset_id)
     if not asset:
         raise HTTPException(status_code=404, detail="Asset not found")

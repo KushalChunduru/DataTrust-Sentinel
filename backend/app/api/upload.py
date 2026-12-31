@@ -30,6 +30,7 @@ async def upload_csv(
     file: UploadFile = File(...),
     db: AsyncSession = Depends(get_session),
 ):
+    """Upload a CSV or Parquet file and register it as a source and asset."""
     if not file.filename:
         raise HTTPException(status_code=400, detail="No filename provided")
 

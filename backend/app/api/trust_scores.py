@@ -32,6 +32,8 @@ async def get_trust_score(
     user=require_permission("assets", "r"),
     db: AsyncSession = Depends(get_session),
 ):
+    """Current trust score with its per-dimension breakdown."""
+
     async def build() -> TrustScoreResponse:
         asset = await db.get(Asset, asset_id)
         if not asset:
@@ -48,6 +50,7 @@ async def get_trust_score_history(
     days: int = Query(30, ge=1, le=365),
     db: AsyncSession = Depends(get_session),
 ):
+    """Recorded trust scores over time."""
     if not await db.get(Asset, asset_id):
         raise HTTPException(status_code=404, detail="Asset not found")
 

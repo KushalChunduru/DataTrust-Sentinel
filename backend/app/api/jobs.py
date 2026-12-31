@@ -19,6 +19,7 @@ async def get_job_status(
     _auth=require_permission("assets", "r"),
     db: AsyncSession = Depends(get_session),
 ):
+    """Status and progress of a background job."""
     job = await db.get(Job, job_id)
     if not job or job.org_id != _auth.org_id:
         raise HTTPException(status_code=404, detail="Job not found")

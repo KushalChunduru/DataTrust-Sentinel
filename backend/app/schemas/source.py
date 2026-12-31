@@ -1,13 +1,30 @@
 import uuid
 from datetime import datetime
 
-from pydantic import Field, field_serializer
+from pydantic import ConfigDict, Field, field_serializer
 
 from app.logging_config import redact
 from app.schemas.common import ORMBase, RequestModel
 
 
 class SourceCreate(RequestModel):
+    model_config = ConfigDict(
+        json_schema_extra={
+            "examples": [
+                {
+                    "name": "Sales warehouse",
+                    "source_type": "postgresql",
+                    "connection_config": {
+                        "host": "db.internal",
+                        "database": "sales",
+                        "user": "reader",
+                        "password_env": "DTS_SOURCE_SALES_PASSWORD",
+                    },
+                }
+            ]
+        }
+    )
+
     name: str = Field(max_length=255)
     description: str | None = None
     source_type: str = Field(max_length=50)

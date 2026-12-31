@@ -53,6 +53,7 @@ async def _issue_tokens(db: AsyncSession, user: User) -> TokenResponse:
 
 @router.post("/register", response_model=UserResponse, status_code=201)
 async def register_user(body: UserCreate, db: AsyncSession = Depends(get_session)):
+    """Register a user."""
     org_id = get_default_org_id()
     existing = await db.execute(select(User.id).where(User.org_id == org_id, User.email == body.email))
     if existing.scalar_one_or_none():
@@ -72,6 +73,7 @@ async def register_user(body: UserCreate, db: AsyncSession = Depends(get_session
 
 @router.post("/login", response_model=TokenResponse)
 async def login(body: UserLogin, request: Request, db: AsyncSession = Depends(get_session)):
+    """Exchange credentials for access and refresh tokens. Rate limited per address."""
     result = await db.execute(select(User).where(User.org_id == get_default_org_id(), User.email == body.email))
     user = result.scalar_one_or_none()
 
@@ -87,6 +89,7 @@ async def login(body: UserLogin, request: Request, db: AsyncSession = Depends(ge
 
 @router.post("/refresh", response_model=TokenResponse)
 async def refresh(body: RefreshRequest, db: AsyncSession = Depends(get_session)):
+    """Rotate a refresh token for a new token pair."""
     invalid = HTTPException(status_code=401, detail="Invalid or expired refresh token")
     if decode_token(body.refresh_token, "refresh") is None:
         raise invalid
@@ -119,6 +122,7 @@ async def logout(
     user: CurrentUser,
     db: AsyncSession = Depends(get_session),
 ):
+    """Revoke the current tokens."""
     await db.execute(
         update(RefreshToken)
         .where(RefreshToken.token_hash == hash_token(body.refresh_token), RefreshToken.user_id == user.id)
@@ -131,11 +135,13 @@ async def logout(
 
 @router.get("/me", response_model=UserProfile)
 async def get_me(user: CurrentUser):
+    """The signed-in user."""
     return _profile(user)
 
 
 @router.get("", response_model=list[UserProfile])
 async def list_users(_auth=require_permission("users", "r"), db: AsyncSession = Depends(get_session)):
+    """List users (admin)."""
     result = await db.execute(select(User).where(User.org_id == _auth.org_id).order_by(User.created_at))
     return [_profile(u) for u in result.scalars().all()]
 
@@ -147,6 +153,7 @@ async def assign_role(
     _auth=require_permission("users", "u"),
     db: AsyncSession = Depends(get_session),
 ):
+    """Change a user's role (admin)."""
     user = await db.get(User, user_id)
     if not user or user.org_id != _auth.org_id:
         raise HTTPException(status_code=404, detail="User not found")

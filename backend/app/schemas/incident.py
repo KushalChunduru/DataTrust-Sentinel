@@ -1,12 +1,14 @@
 import uuid
 from datetime import datetime
 
-from pydantic import Field
+from pydantic import ConfigDict, Field
 
 from app.schemas.common import ORMBase, RequestModel
 
 
 class IncidentCreate(RequestModel):
+    model_config = ConfigDict(json_schema_extra={"examples": [{"title": "Orders feed is stale", "severity": "high"}]})
+
     title: str = Field(max_length=500)
     description: str | None = None
     severity: str = Field(max_length=10)

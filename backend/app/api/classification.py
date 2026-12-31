@@ -69,6 +69,7 @@ async def list_classification_scans(
     db: AsyncSession = Depends(get_session),
     _auth=require_permission("classification", "r"),
 ):
+    """Classification results per column."""
     query = (
         select(
             Classification,
@@ -249,6 +250,7 @@ async def trigger_classification_scan(
     db: AsyncSession = Depends(get_session),
     _auth=require_permission("classification", "c"),
 ):
+    """Classify an asset's columns from names, statistics and match counts. Raw values are never collected."""
     asset = await db.get(Asset, body.asset_id)
     if not asset:
         raise HTTPException(status_code=404, detail="Asset not found")
@@ -272,6 +274,8 @@ async def list_sensitivity_labels(
     db: AsyncSession = Depends(get_session),
     _auth=require_permission("classification", "r"),
 ):
+    """Sensitivity labels with the number of columns at each level."""
+
     async def build() -> list[SensitivityLabelWithCount]:
         org_id = get_default_org_id()
         query = (
@@ -308,6 +312,7 @@ async def get_compliance_mappings(
     db: AsyncSession = Depends(get_session),
     _auth=require_permission("classification", "r"),
 ):
+    """Classified columns mapped to DPDP, GDPR, HIPAA and PCI DSS with handling requirements."""
     query = (
         select(
             Classification,
@@ -356,6 +361,7 @@ async def override_classification_label(
     db: AsyncSession = Depends(get_session),
     _auth=require_permission("classification", "u"),
 ):
+    """Override or confirm a column's label (steward)."""
     column = await db.get(Column, column_id)
     if not column:
         raise HTTPException(status_code=404, detail="Column not found")

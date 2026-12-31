@@ -1,7 +1,9 @@
 import uuid
 
 from app.models.anomaly import Anomaly
+from app.models.lineage import LineageEdge
 from app.models.ml import ModelVersion
+from app.models.schema_change import SchemaChangeEvent
 
 
 async def test_list_detail_feedback_and_retuning(client, admin, db, create_test_asset):
@@ -41,3 +43,27 @@ async def test_list_detail_feedback_and_retuning(client, admin, db, create_test_
     assert versions[0].hyperparameters["contamination"] != 0.1
     performance = (await client.get("/api/v1/anomalies/ml/performance", headers=admin)).json()
     assert performance["false_positives"] == 50 and performance["per_asset"][0]["precision"] == 0
+
+
+async def test_detail_shows_upstream_schema_changes(client, db, admin, create_test_asset):
+    upstream = await create_test_asset(name="raw", columns={"id": "integer"})
+    asset = await create_test_asset(name="mart", columns={"id": "integer"})
+    db.add(LineageEdge(source_asset_id=upstream.id, target_asset_id=asset.id, edge_type="etl"))
+    db.add(
+        SchemaChangeEvent(
+            asset_id=upstream.id, change_type="removal", column_name="amount", severity="breaking", schema_hash="x"
+        )
+    )
+    anomaly = Anomaly(
+        org_id=uuid.UUID(int=1),
+        asset_id=asset.id,
+        metric_name="row_count",
+        severity="high",
+        status="open",
+        actual_value=1,
+    )
+    db.add(anomaly)
+    await db.commit()
+
+    detail = (await client.get(f"/api/v1/anomalies/{anomaly.id}", headers=admin)).json()
+    assert [c["column_name"] for c in detail["related_schema_changes"]] == ["amount"]

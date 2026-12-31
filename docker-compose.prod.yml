@@ -6,8 +6,9 @@ services:
       POSTGRES_USER: datatrust
       POSTGRES_PASSWORD: ${DTS_DB_PASSWORD:-datatrust}
       POSTGRES_DB: datatrust
+    # Reachable from this host only; the other services use the compose network.
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - pgdata_prod:/var/lib/postgresql/data
       - ./infra/postgres/postgresql.conf:/etc/postgresql/postgresql.conf:ro
@@ -32,8 +33,9 @@ services:
   redis:
     image: redis:7-alpine
     container_name: dts-redis-prod
+    # Reachable from this host only; the other services use the compose network.
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     volumes:
       - redisdata_prod:/data
       - ./infra/redis/redis.conf:/usr/local/etc/redis/redis.conf:ro

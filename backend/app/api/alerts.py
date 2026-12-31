@@ -23,6 +23,7 @@ async def list_alert_channels(
     pagination: dict = Depends(cursor_params),
     db: AsyncSession = Depends(get_session),
 ):
+    """List alert channels. Secrets are masked."""
     query = select(AlertChannel).where(AlertChannel.org_id == user.org_id).order_by(AlertChannel.created_at.desc())
     query = query.limit(pagination["limit"] + 1)
     result = await db.execute(query)
@@ -43,6 +44,7 @@ async def list_alert_channels(
 async def create_alert_channel(
     body: AlertChannelCreate, _auth=require_permission("alert_channels", "c"), db: AsyncSession = Depends(get_session)
 ):
+    """Create an email, Slack, Teams or PagerDuty channel."""
     channel = AlertChannel(
         org_id=_auth.org_id,
         name=body.name,
@@ -59,6 +61,7 @@ async def create_alert_channel(
 async def get_alert_channel(
     channel_id: uuid.UUID, user=require_permission("alert_channels", "r"), db: AsyncSession = Depends(get_session)
 ):
+    """Get one alert channel."""
     channel = await db.get(AlertChannel, channel_id)
     if not channel:
         raise HTTPException(status_code=404, detail="Alert channel not found")
@@ -72,6 +75,7 @@ async def update_alert_channel(
     _auth=require_permission("alert_channels", "u"),
     db: AsyncSession = Depends(get_session),
 ):
+    """Update an alert channel."""
     channel = await db.get(AlertChannel, channel_id)
     if not channel:
         raise HTTPException(status_code=404, detail="Alert channel not found")
@@ -98,6 +102,7 @@ async def update_alert_channel(
 async def delete_alert_channel(
     channel_id: uuid.UUID, _auth=require_permission("alert_channels", "d"), db: AsyncSession = Depends(get_session)
 ):
+    """Delete a channel and its delivery log."""
     channel = await db.get(AlertChannel, channel_id)
     if not channel:
         raise HTTPException(status_code=404, detail="Alert channel not found")
@@ -112,6 +117,7 @@ async def test_alert_channel(
     db: AsyncSession = Depends(get_session),
     _auth=require_permission("alert_channels", "u"),
 ):
+    """Send a test notification through the channel."""
     from app.services.alert_dispatcher import send_test_notification
 
     if await db.get(AlertChannel, channel_id) is None:
@@ -130,6 +136,7 @@ async def list_alert_deliveries(
     pagination: dict = Depends(cursor_params),
     db: AsyncSession = Depends(get_session),
 ):
+    """Delivery history: sent, failed, suppressed or digested."""
     query = select(AlertDelivery).order_by(AlertDelivery.created_at.desc())
     if channel_id:
         query = query.where(AlertDelivery.channel_id == channel_id)

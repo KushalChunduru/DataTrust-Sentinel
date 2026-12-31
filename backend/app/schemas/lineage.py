@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, Field, computed_field
+from pydantic import BaseModel, ConfigDict, Field, computed_field
 
 from app.schemas.common import ORMBase, RequestModel
 
@@ -71,6 +71,21 @@ class OpenLineageRun(RequestModel):
 
 
 class OpenLineageEvent(RequestModel):
+    model_config = ConfigDict(
+        json_schema_extra={
+            "examples": [
+                {
+                    "eventType": "COMPLETE",
+                    "eventTime": "2026-01-15T10:00:00Z",
+                    "run": {"runId": "3fa85f64-5717-4562-b3fc-2c963f66afa6"},
+                    "job": {"namespace": "etl", "name": "load_orders"},
+                    "inputs": [{"namespace": "prod", "name": "public.orders"}],
+                    "outputs": [{"namespace": "prod", "name": "public.fact_orders"}],
+                }
+            ]
+        }
+    )
+
     eventType: str = Field(pattern="^(START|RUNNING|COMPLETE|ABORT|FAIL|OTHER)$")
     eventTime: datetime
     run: OpenLineageRun

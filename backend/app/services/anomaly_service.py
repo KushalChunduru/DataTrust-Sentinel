@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import numpy as np
@@ -17,7 +17,9 @@ from app.ml.detector import AnomalyDetector
 from app.ml.models.statistical import Severity
 from app.models.anomaly import Anomaly
 from app.models.asset import Asset, Column
+from app.models.lineage import LineageEdge
 from app.models.ml import ModelVersion
+from app.models.schema_change import SchemaChangeEvent
 from app.services import metrics_store
 from app.services.event_bus import EventType, emit
 
@@ -121,3 +123,24 @@ async def detect_for_asset(
             asset_name=asset.name,
         )
     return {"metrics_checked": checked, "anomalies_found": len(created), "anomaly_ids": [str(a.id) for a in created]}
+
+
+async def related_schema_changes(db: AsyncSession, anomaly: Anomaly) -> list[SchemaChangeEvent]:
+    """Schema changes on the asset or anything upstream in the week before the anomaly."""
+    seen = {anomaly.asset_id}
+    frontier = [anomaly.asset_id]
+    while frontier:
+        result = await db.execute(select(LineageEdge.source_asset_id).where(LineageEdge.target_asset_id.in_(frontier)))
+        frontier = [i for i in set(result.scalars().all()) if i not in seen]
+        seen.update(frontier)
+    result = await db.execute(
+        select(SchemaChangeEvent)
+        .where(
+            SchemaChangeEvent.asset_id.in_(seen),
+            SchemaChangeEvent.detected_at >= anomaly.detected_at - timedelta(days=7),
+            SchemaChangeEvent.detected_at <= anomaly.detected_at + timedelta(hours=1),
+        )
+        .order_by(SchemaChangeEvent.detected_at.desc())
+        .limit(20)
+    )
+    return list(result.scalars().all())

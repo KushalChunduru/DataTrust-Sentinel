@@ -38,6 +38,7 @@ async def list_contracts(
     _auth=require_permission("rules", "r"),
     db: AsyncSession = Depends(get_session),
 ):
+    """List data contracts with their current compliance."""
     query = select(DataContract).where(DataContract.org_id == _auth.org_id)
     if asset_id:
         query = query.where(DataContract.asset_id == asset_id)
@@ -76,6 +77,7 @@ async def create_contract(
     _auth=require_permission("rules", "c"),
     db: AsyncSession = Depends(get_session),
 ):
+    """Create a data contract with SLA targets for an asset."""
     asset = await db.get(Asset, body.asset_id)
     if not asset:
         raise HTTPException(status_code=404, detail="Asset not found")
@@ -96,6 +98,7 @@ async def get_contract(
     _auth=require_permission("rules", "r"),
     db: AsyncSession = Depends(get_session),
 ):
+    """Get one data contract."""
     contract = await db.get(DataContract, contract_id)
     if not contract:
         raise HTTPException(status_code=404, detail="Contract not found")
@@ -109,6 +112,7 @@ async def update_contract(
     _auth=require_permission("rules", "u"),
     db: AsyncSession = Depends(get_session),
 ):
+    """Update a data contract."""
     contract = await db.get(DataContract, contract_id)
     if not contract:
         raise HTTPException(status_code=404, detail="Contract not found")
@@ -127,6 +131,7 @@ async def check_compliance(
     _auth=require_permission("rules", "r"),
     db: AsyncSession = Depends(get_session),
 ):
+    """Compliance history of a contract over the last 30 days."""
     contract = await db.get(DataContract, contract_id)
     if not contract:
         raise HTTPException(status_code=404, detail="Contract not found")
@@ -186,6 +191,7 @@ async def list_breaches(
     _auth=require_permission("rules", "r"),
     db: AsyncSession = Depends(get_session),
 ):
+    """SLA breaches recorded against a contract."""
     contract = await db.get(DataContract, contract_id)
     if not contract:
         raise HTTPException(status_code=404, detail="Contract not found")

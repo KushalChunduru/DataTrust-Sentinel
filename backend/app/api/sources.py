@@ -20,6 +20,7 @@ async def list_sources(
     pagination: dict = Depends(cursor_params),
     db: AsyncSession = Depends(get_session),
 ):
+    """List data sources. Secrets in connection settings are masked."""
     query = select(Source).where(Source.org_id == user.org_id).order_by(Source.created_at.desc())
 
     if pagination["cursor"]:
@@ -52,6 +53,7 @@ async def create_source(
     _auth=require_permission("sources", "c"),
     db: AsyncSession = Depends(get_session),
 ):
+    """Register a data source."""
     source = Source(
         org_id=_auth.org_id,
         name=body.name,
@@ -71,6 +73,7 @@ async def get_source(
     user=require_permission("sources", "r"),
     db: AsyncSession = Depends(get_session),
 ):
+    """Get one data source."""
     source = await db.get(Source, source_id)
     if not source:
         raise HTTPException(status_code=404, detail="Source not found")
@@ -84,6 +87,7 @@ async def update_source(
     _auth=require_permission("sources", "u"),
     db: AsyncSession = Depends(get_session),
 ):
+    """Update a data source. Masked secrets sent back unchanged are kept."""
     source = await db.get(Source, source_id)
     if not source:
         raise HTTPException(status_code=404, detail="Source not found")
@@ -103,6 +107,7 @@ async def delete_source(
     _auth=require_permission("sources", "d"),
     db: AsyncSession = Depends(get_session),
 ):
+    """Delete a source. Returns 409 while it still has assets."""
     source = await db.get(Source, source_id)
     if not source:
         raise HTTPException(status_code=404, detail="Source not found")

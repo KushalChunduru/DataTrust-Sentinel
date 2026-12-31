@@ -29,6 +29,8 @@ async def get_lineage_graph(
     db: AsyncSession = Depends(get_session),
     _auth=require_permission("lineage", "r"),
 ):
+    """The full lineage graph."""
+
     async def build() -> LineageGraph:
         edges = list((await db.execute(select(LineageEdge).order_by(LineageEdge.created_at))).scalars().all())
         asset_ids = {e.source_asset_id for e in edges} | {e.target_asset_id for e in edges}
@@ -101,6 +103,7 @@ async def get_downstream_impact(
     db: AsyncSession = Depends(get_session),
     _auth=require_permission("lineage", "r"),
 ):
+    """Everything downstream of an asset, with hop distance."""
     return await _bfs_traversal(db, asset_id, "downstream")
 
 
@@ -110,6 +113,7 @@ async def get_upstream_lineage(
     db: AsyncSession = Depends(get_session),
     _auth=require_permission("lineage", "r"),
 ):
+    """Everything upstream of an asset, with hop distance."""
     return await _bfs_traversal(db, asset_id, "upstream")
 
 
@@ -194,6 +198,7 @@ async def list_edges(
     db: AsyncSession = Depends(get_session),
     _auth=require_permission("lineage", "r"),
 ):
+    """List lineage edges."""
     query = select(LineageEdge)
 
     if source_asset_id:
@@ -222,6 +227,7 @@ async def delete_edge(
     db: AsyncSession = Depends(get_session),
     _auth=require_permission("lineage", "d"),
 ):
+    """Remove a stale lineage edge."""
     edge = await db.get(LineageEdge, edge_id)
     if not edge:
         raise HTTPException(status_code=404, detail="Edge not found")

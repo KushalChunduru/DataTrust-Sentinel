@@ -21,6 +21,7 @@ async def list_webhooks(
     db: AsyncSession = Depends(get_session),
     _auth=require_permission("alert_channels", "r"),
 ):
+    """List webhooks."""
     org_id = _auth.org_id
     query = select(Webhook).where(Webhook.org_id == org_id).order_by(Webhook.created_at.desc())
     query = query.limit(pagination["limit"] + 1)
@@ -42,6 +43,7 @@ async def create_webhook(
     db: AsyncSession = Depends(get_session),
     _auth=require_permission("alert_channels", "c"),
 ):
+    """Register a signed outbound webhook."""
     org_id = _auth.org_id
     wh = Webhook(
         org_id=org_id,
@@ -61,6 +63,7 @@ async def get_webhook(
     db: AsyncSession = Depends(get_session),
     _auth=require_permission("alert_channels", "r"),
 ):
+    """Get one webhook."""
     wh = await db.get(Webhook, webhook_id)
     if not wh:
         raise HTTPException(status_code=404, detail="Webhook not found")
@@ -74,6 +77,7 @@ async def update_webhook(
     db: AsyncSession = Depends(get_session),
     _auth=require_permission("alert_channels", "u"),
 ):
+    """Update a webhook."""
     wh = await db.get(Webhook, webhook_id)
     if not wh:
         raise HTTPException(status_code=404, detail="Webhook not found")
@@ -90,6 +94,7 @@ async def delete_webhook(
     db: AsyncSession = Depends(get_session),
     _auth=require_permission("alert_channels", "d"),
 ):
+    """Delete a webhook."""
     wh = await db.get(Webhook, webhook_id)
     if not wh:
         raise HTTPException(status_code=404, detail="Webhook not found")
@@ -103,6 +108,7 @@ async def list_webhook_deliveries(
     db: AsyncSession = Depends(get_session),
     _auth=require_permission("alert_channels", "r"),
 ):
+    """Delivery log of a webhook."""
     query = (
         select(WebhookDelivery)
         .where(WebhookDelivery.webhook_id == webhook_id)

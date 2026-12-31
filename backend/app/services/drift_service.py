@@ -9,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ml.drift import AssetDriftReport, DriftSeverity, drift_to_metrics
+from app.ml.mlflow_tracking import log_drift
 from app.models.anomaly import Anomaly
 from app.models.asset import Asset, Column
 from app.services import metrics_store
@@ -29,6 +30,8 @@ async def record_drift(db: AsyncSession, org_id: uuid.UUID, asset: Asset, report
             db, asset.id, metric["metric_name"], metric["value"], column_ids.get(metric["column_name"]), now
         )
 
+    log_drift(str(asset.id), drift_to_metrics(report))
+
     created = 0
     for column in report.columns:
         if column.overall_severity != DriftSeverity.SIGNIFICANT:
@@ -48,7 +51,9 @@ async def record_drift(db: AsyncSession, org_id: uuid.UUID, asset: Asset, report
                 asset_id=asset.id,
                 column_id=column_ids.get(column.column_name),
                 metric_name=metric_name,
-                severity="high",
+                severity="critical"
+                if any(r.test_name == "psi" and r.statistic >= 0.5 for r in column.results)
+                else "high",
                 status="open",
                 actual_value=worst.statistic,
                 description=(

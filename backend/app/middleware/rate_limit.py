@@ -18,7 +18,7 @@ logger = logging.getLogger(__name__)
 WINDOW = 60
 LOGIN_PATH = "/api/v1/users/login"
 UPLOAD_PATH = "/api/v1/upload/csv"
-EXPENSIVE_PATHS = {"/api/v1/profiling/runs", "/api/v1/classification/scan"}
+EXPENSIVE_PATHS = {"/api/v1/profiling/runs", "/api/v1/classification/scan", "/api/v1/reports/generate"}
 EXEMPT_PATHS = {"/api/v1/health", "/api/v1/health/ready", "/metrics"}
 
 

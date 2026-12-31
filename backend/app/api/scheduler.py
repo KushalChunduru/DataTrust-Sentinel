@@ -52,6 +52,7 @@ async def list_scheduled_jobs(
     pagination: dict = Depends(cursor_params),
     db: AsyncSession = Depends(get_session),
 ):
+    """List scheduled jobs."""
     query = select(Monitor).where(Monitor.org_id == user.org_id).order_by(Monitor.created_at.desc())
     query = query.limit(pagination["limit"] + 1)
     result = await db.execute(query)
@@ -72,6 +73,7 @@ async def list_scheduled_jobs(
 async def create_scheduled_job(
     body: ScheduledJobCreate, _auth=require_permission("scheduler", "c"), db: AsyncSession = Depends(get_session)
 ):
+    """Schedule a job from a cron expression."""
     monitor = Monitor(
         org_id=_auth.org_id,
         name=body.name,
@@ -93,6 +95,7 @@ async def trigger_manual_run(
     _auth=require_permission("scheduler", "u"),
     db: AsyncSession = Depends(get_session),
 ):
+    """Run a scheduled job now. Returns a run id to poll."""
     monitor = await db.get(Monitor, job_id)
     if not monitor:
         raise HTTPException(status_code=404, detail="Scheduled job not found")
@@ -112,6 +115,7 @@ async def trigger_manual_run(
 async def delete_scheduled_job(
     job_id: uuid.UUID, _auth=require_permission("scheduler", "d"), db: AsyncSession = Depends(get_session)
 ):
+    """Remove a scheduled job."""
     monitor = await db.get(Monitor, job_id)
     if not monitor:
         raise HTTPException(status_code=404, detail="Scheduled job not found")

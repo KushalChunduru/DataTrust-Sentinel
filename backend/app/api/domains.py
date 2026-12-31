@@ -53,6 +53,8 @@ async def list_domains(
     db: AsyncSession = Depends(get_session),
     _auth=require_permission("domains", "r"),
 ):
+    """Domains with criticality-weighted trust scores."""
+
     async def build() -> CursorPage[DomainResponse]:
         query = (
             select(
@@ -179,6 +181,7 @@ async def get_domain(
     db: AsyncSession = Depends(get_session),
     _auth=require_permission("domains", "r"),
 ):
+    """Domain detail: assets, dimension breakdown and 30-day trend."""
     domain = await _get_domain(db, domain_id)
     assets = await _assets(db, domain_id)
     statuses = await _latest_rule_statuses(db, [a.id for a in assets])
@@ -220,6 +223,7 @@ async def create_domain(
     db: AsyncSession = Depends(get_session),
     _auth=require_permission("domains", "c"),
 ):
+    """Create a domain with its own dimension weights."""
     await _ensure_name_free(db, body.name)
     domain = Domain(
         org_id=get_default_org_id(),
@@ -242,6 +246,7 @@ async def update_domain(
     db: AsyncSession = Depends(get_session),
     _auth=require_permission("domains", "u"),
 ):
+    """Update a domain's name, owner or weights."""
     domain = await _get_domain(db, domain_id)
 
     # Null means "leave unchanged" except for description, which may be cleared.
@@ -283,6 +288,7 @@ async def get_domain_health(
     db: AsyncSession = Depends(get_session),
     _auth=require_permission("domains", "r"),
 ):
+    """Asset count, passing rules, open anomalies and SLO compliance."""
     domain = await _get_domain(db, domain_id)
     assets = await _assets(db, domain_id)
     asset_ids = [a.id for a in assets]

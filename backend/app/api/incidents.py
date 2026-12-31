@@ -23,6 +23,7 @@ async def list_incidents(
     pagination: dict = Depends(cursor_params),
     db: AsyncSession = Depends(get_session),
 ):
+    """List incidents."""
     query = select(Incident).where(Incident.org_id == user.org_id).order_by(Incident.created_at.desc())
 
     if status:
@@ -58,6 +59,7 @@ async def list_incidents(
 async def create_incident(
     body: IncidentCreate, _auth=require_permission("incidents", "c"), db: AsyncSession = Depends(get_session)
 ):
+    """Open an incident."""
     incident = Incident(
         org_id=_auth.org_id,
         title=body.title,
@@ -83,6 +85,7 @@ async def create_incident(
 async def get_incident(
     incident_id: uuid.UUID, user=require_permission("incidents", "r"), db: AsyncSession = Depends(get_session)
 ):
+    """Get one incident."""
     incident = await db.get(Incident, incident_id)
     if not incident:
         raise HTTPException(status_code=404, detail="Incident not found")
@@ -96,6 +99,7 @@ async def update_incident(
     _auth=require_permission("incidents", "u"),
     db: AsyncSession = Depends(get_session),
 ):
+    """Update an incident's status, severity or assignee."""
     incident = await db.get(Incident, incident_id)
     if not incident:
         raise HTTPException(status_code=404, detail="Incident not found")
@@ -135,6 +139,7 @@ async def list_incident_events(
     user=require_permission("incidents", "r"),
     db: AsyncSession = Depends(get_session),
 ):
+    """Timeline of an incident."""
     result = await db.execute(
         select(IncidentEvent).where(IncidentEvent.incident_id == incident_id).order_by(IncidentEvent.created_at)
     )
@@ -143,6 +148,7 @@ async def list_incident_events(
 
 @router.get("/dashboard/slo")
 async def slo_dashboard(user=require_permission("incidents", "r"), db: AsyncSession = Depends(get_session)):
+    """Incident counts and response times."""
     result = await db.execute(
         select(
             Incident.severity,

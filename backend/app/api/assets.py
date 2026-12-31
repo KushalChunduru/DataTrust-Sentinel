@@ -28,6 +28,8 @@ async def list_assets(
     pagination: dict = Depends(cursor_params),
     db: AsyncSession = Depends(get_session),
 ):
+    """List assets, cursor paginated."""
+
     async def build() -> CursorPage[AssetResponse]:
         query = select(Asset)
         if source_id:
@@ -70,6 +72,7 @@ async def _profile_response(db: AsyncSession, asset_id: uuid.UUID, newest: bool)
 async def get_latest_profile(
     asset_id: uuid.UUID, _auth=require_permission("assets", "r"), db: AsyncSession = Depends(get_session)
 ):
+    """Most recent profiling snapshot of the asset."""
     return await _profile_response(db, asset_id, newest=True)
 
 
@@ -85,6 +88,7 @@ async def get_baseline_profile(
 async def get_asset(
     asset_id: uuid.UUID, user=require_permission("assets", "r"), db: AsyncSession = Depends(get_session)
 ):
+    """Get one asset."""
     asset = await db.get(Asset, asset_id)
     if not asset:
         raise HTTPException(status_code=404, detail="Asset not found")
@@ -98,6 +102,7 @@ async def update_asset(
     _auth=require_permission("assets", "u"),
     db: AsyncSession = Depends(get_session),
 ):
+    """Update asset metadata such as domain, owner or criticality."""
     asset = await db.get(Asset, asset_id)
     if not asset:
         raise HTTPException(status_code=404, detail="Asset not found")
@@ -114,6 +119,7 @@ async def update_asset(
 async def list_asset_columns(
     asset_id: uuid.UUID, user=require_permission("assets", "r"), db: AsyncSession = Depends(get_session)
 ):
+    """Columns of the asset."""
     result = await db.execute(select(Column).where(Column.asset_id == asset_id).order_by(Column.ordinal_position))
     return [ColumnResponse.model_validate(c) for c in result.scalars().all()]
 

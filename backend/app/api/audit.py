@@ -28,6 +28,7 @@ async def list_audit_events(
     db: AsyncSession = Depends(get_session),
     _auth=require_permission("audit", "r"),
 ):
+    """Audit trail, filterable by user, action, resource, date and IP address. Entries cannot be changed."""
     org_id = _auth.org_id
     query = select(AuditEvent).where(AuditEvent.org_id == org_id)
 

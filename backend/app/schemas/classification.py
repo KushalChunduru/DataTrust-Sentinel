@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.schemas.common import ORMBase, RequestModel
 
@@ -37,6 +37,8 @@ class ClassificationResponse(ORMBase):
 
 
 class ClassificationScanRequest(RequestModel):
+    model_config = ConfigDict(json_schema_extra={"examples": [{"asset_id": "3fa85f64-5717-4562-b3fc-2c963f66afa6"}]})
+
     asset_id: uuid.UUID
 
 
@@ -47,6 +49,10 @@ class ClassificationScanResponse(BaseModel):
 
 
 class ClassificationLabelOverride(RequestModel):
+    model_config = ConfigDict(
+        json_schema_extra={"examples": [{"label_id": "3fa85f64-5717-4562-b3fc-2c963f66afa6", "confidence": 1.0}]}
+    )
+
     label_id: uuid.UUID
     confidence: float | None = Field(None, ge=0.0, le=1.0)
 

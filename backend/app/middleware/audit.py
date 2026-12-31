@@ -6,7 +6,7 @@ import logging
 import re
 import time
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import func, select
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
@@ -63,9 +63,15 @@ class AuditLogMiddleware(BaseHTTPMiddleware):
             async with async_session_factory() as session:
                 await session.execute(select(func.pg_advisory_xact_lock(CHAIN_LOCK)))
                 last_event = await session.execute(
-                    select(AuditEvent.row_hash).order_by(AuditEvent.timestamp.desc()).limit(1)
+                    select(AuditEvent.row_hash, AuditEvent.timestamp).order_by(AuditEvent.timestamp.desc()).limit(1)
                 )
-                prev_hash = last_event.scalar_one_or_none() or "genesis"
+                last = last_event.first()
+                prev_hash = last.row_hash if last else "genesis"
+                # Taken under the lock and strictly increasing, so sorting by time gives chain order
+                # even when the clock is too coarse to separate two writes.
+                timestamp = datetime.now(UTC)
+                if last:
+                    timestamp = max(timestamp, last.timestamp + timedelta(microseconds=1))
 
                 row_data = (
                     f"{actor_id}:{request.method}:{request.url.path}:{body_hash}:{response.status_code}:{prev_hash}"
@@ -73,7 +79,7 @@ class AuditLogMiddleware(BaseHTTPMiddleware):
                 row_hash = hashlib.sha256(row_data.encode()).hexdigest()
 
                 event = AuditEvent(
-                    timestamp=datetime.now(UTC),  # taken under the lock, so it follows chain order
+                    timestamp=timestamp,
                     org_id=uuid.UUID(org_id),
                     actor_id=uuid.UUID(actor_id),
                     action=f"{request.method} {request.url.path}"[:100],
