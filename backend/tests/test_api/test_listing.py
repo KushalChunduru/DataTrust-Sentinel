@@ -37,3 +37,31 @@ async def test_injected_spikes_are_recalled(db, create_test_asset):
     await db.commit()
     assert (await injected_recall(db, asset.id)) == {"injected": 1, "detected": 1, "recall": 1.0}
     assert (await injected_recall(db, uuid.uuid4()))["recall"] is None
+
+
+async def test_schema_changes_are_listed_across_assets(client, admin, db):
+    from sqlalchemy import text
+
+    for name in ("first.csv", "second.csv"):
+        upload = await client.post(
+            "/api/v1/upload/csv", headers=admin, files={"file": (name, "a,b\n1,2\n", "text/csv")}
+        )
+        await db.execute(
+            text(
+                "INSERT INTO schema_change_event (id, asset_id, change_type, column_name, severity, detected_at) "
+                "VALUES (gen_random_uuid(), :asset, 'removal', 'b', 'breaking', now())"
+            ),
+            {"asset": upload.json()["asset_id"]},
+        )
+    await db.commit()
+
+    page = (await client.get("/api/v1/assets/schema-changes", headers=admin, params={"limit": 1})).json()
+    rest = (
+        await client.get(
+            "/api/v1/assets/schema-changes", headers=admin, params={"limit": 5, "cursor": page["next_cursor"]}
+        )
+    ).json()
+
+    names = [item["asset_name"] for item in page["items"] + rest["items"]]
+    assert page["has_more"] and not rest["has_more"]
+    assert len(names) == 2 and all(names) and len(set(names)) == 2

@@ -1,36 +1,65 @@
 import { useState } from 'react'
+import { Download } from 'lucide-react'
+import { api } from '../../api/client'
+import { useLive } from '../../api/useLive'
+import { downloadText } from '../../api/download'
 import { qualityRules } from '../../data/mockData'
-import { Download, Check } from 'lucide-react'
+import Page, { Card } from '../../components/Page'
 
-const exportableRules = qualityRules.filter(r => r.isActive && r.type !== 'custom')
+interface Export {
+  assets: { id: string; name: string }[]
+  selected: string
+  suite: Record<string, unknown> | null
+}
 
-const gxJson = JSON.stringify({
-  expectation_suite_name: 'datatrust_sentinel_export',
-  expectations: exportableRules.map(r => ({
-    expectation_type: r.definition.split('(')[0],
-    kwargs: { column: r.columnName },
-    meta: { dimension: r.dimension, severity: r.severity },
-  })),
-  meta: { great_expectations_version: '0.18.0' },
-}, null, 2)
+const sample: Export = {
+  assets: [], selected: '',
+  suite: {
+    expectation_suite_name: 'datatrust_sentinel_sample',
+    expectations: qualityRules.filter(r => r.isActive && r.type !== 'custom').map(r => ({
+      expectation_type: r.definition.split('(')[0], kwargs: { column: r.columnName },
+    })),
+  },
+}
+
+async function load(choice: string): Promise<Export> {
+  const [assets, rules] = await Promise.all([api.listAssets({ limit: 100 }), api.listRules({ limit: 100 })])
+  const withRules = new Set(rules.items.map(r => r.asset_id))
+  const options = assets.items.filter(a => withRules.has(a.id)).map(a => ({ id: a.id as string, name: a.name as string }))
+  const selected = choice || (options[0]?.id ?? '')
+  return { assets: options, selected, suite: selected ? await api.exportRulesAsGX(selected) : null }
+}
 
 export default function GXExport() {
-  const [toast, setToast] = useState<string | null>(null)
-  function showToast(msg: string) { setToast(msg); setTimeout(() => setToast(null), 3000) }
+  const [choice, setChoice] = useState('')
+  const { data, live, loading, error } = useLive(() => load(choice), sample, choice)
+  const json = data?.suite ? JSON.stringify(data.suite, null, 2) : ''
 
   return (
-    <div className="space-y-4">
-      {toast && <div className="fixed top-4 right-4 z-50 bg-charcoal text-white px-4 py-2.5 rounded-card shadow-lg flex items-center gap-2 text-sm"><Check size={16} className="text-success" /> {toast}</div>}
-      <div className="flex items-center justify-between">
-        <h1 className="text-xl font-semibold text-charcoal">Great Expectations Export</h1>
-        <button onClick={() => showToast('GX ExpectationSuite exported')} className="flex items-center gap-2 px-4 py-2 bg-fujitsu-red text-white text-sm font-medium rounded-input hover:bg-fujitsu-red-hover">
-          <Download size={16} /> Export Suite
-        </button>
-      </div>
-      <p className="text-sm text-dark-grey">{exportableRules.length} rules will be exported as a GX ExpectationSuite.</p>
-      <div className="bg-white rounded-card p-4 shadow-sm border border-gray-100">
-        <pre className="text-xs font-mono text-dark-grey overflow-auto max-h-96 bg-light-grey p-4 rounded-input">{gxJson}</pre>
-      </div>
-    </div>
+    <Page
+      title="Great Expectations Export" live={live} loading={loading} error={error}
+      actions={
+        <>
+          {live && (
+            <select aria-label="Asset" value={data?.selected ?? ''} onChange={e => setChoice(e.target.value)}
+              className="text-sm border border-gray-200 rounded-input px-2 py-2 bg-white">
+              {data?.assets.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+            </select>
+          )}
+          <button onClick={() => downloadText('expectation_suite.json', json, 'application/json')} disabled={!json}
+            className="flex items-center gap-2 px-4 py-2 bg-fujitsu-red text-white text-sm font-medium rounded-input hover:bg-fujitsu-red-hover disabled:opacity-50">
+            <Download size={16} aria-hidden="true" /> Export Suite
+          </button>
+        </>
+      }
+    >
+      {json ? (
+        <Card className="p-4">
+          <pre className="text-xs font-mono text-dark-grey overflow-auto max-h-96 bg-light-grey p-4 rounded-input">{json}</pre>
+        </Card>
+      ) : (
+        <p className="text-sm text-medium-grey">No rules are defined yet.</p>
+      )}
+    </Page>
   )
 }

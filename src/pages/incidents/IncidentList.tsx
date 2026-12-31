@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { Wifi, WifiOff } from 'lucide-react'
 import { api } from '../../api/client'
 import { incidents as mockIncidents } from '../../data/mockData'
+import { useUserNames } from '../../api/useUserNames'
 import StatusBadge from '../../components/StatusBadge'
 
 export default function IncidentList({ filter }: { filter?: 'active' | 'resolved' }) {
@@ -18,24 +19,24 @@ export default function IncidentList({ filter }: { filter?: 'active' | 'resolved
         if (filter === 'resolved') params.status = 'resolved'
         const res = await api.listIncidents(params)
         if (cancelled) return
-        if (res.items.length > 0) {
-          setLive(true)
-          setApiIncidents(res.items)
-        }
+        setLive(true)
+        setApiIncidents(res.items)
       } catch { /* fallback */ }
     }
     load()
     return () => { cancelled = true }
   }, [filter])
 
+  const userName = useUserNames()
+
   let list: any[]
-  if (live && apiIncidents.length > 0) {
+  if (live) {
     list = apiIncidents.map((i: any) => ({
       id: i.id,
       title: i.title,
       severity: i.severity,
       status: i.status,
-      assignee: i.assigned_to ?? '—',
+      assignee: i.assigned_to ? userName(i.assigned_to) : '—',
       assetName: '—',
       sloImpact: false,
       createdAt: i.created_at,

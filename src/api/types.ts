@@ -194,7 +194,11 @@ export interface DriftReport {
   asset_id: string
   has_drift: boolean
   summary: Record<string, number>
-  columns: Record<string, unknown>[]
+  columns: {
+    column: string
+    severity: string
+    tests: { test: string; statistic: number; p_value: number | null; severity: string }[]
+  }[]
   note?: string
 }
 
@@ -203,13 +207,61 @@ export interface RuleExecution {
   [detail: string]: unknown
 }
 
+export interface SchemaChangeSummary {
+  id: string
+  asset_id: string
+  asset_name: string
+  change_type: string
+  column_name: string | null
+  previous_value: string | null
+  current_value: string | null
+  severity: string
+  detected_at: string
+  acknowledged_at: string | null
+}
+
+export interface Contract {
+  id: string
+  asset_id: string
+  name: string
+}
+
+export interface ContractCompliance {
+  contract_id: string
+  asset_id: string
+  contract_name: string
+  freshness_ok: boolean
+  freshness_hours_actual: number | null
+  freshness_hours_sla: number | null
+  trust_score_ok: boolean
+  trust_score_actual: number | null
+  trust_score_sla: number | null
+  completeness_ok: boolean
+  completeness_actual: number | null
+  validity_ok: boolean
+  validity_actual: number | null
+  compliance_pct_30d: number | null
+  overall_compliant: boolean
+}
+
+export interface ProfilingRun {
+  id: string
+  status: string
+  progress_percent: number
+  error_message: string | null
+  result: Record<string, unknown> | null
+  created_at: string
+  started_at: string | null
+  completed_at: string | null
+}
+
 export interface ProfileSnapshot {
   captured_at?: string
   profile: {
     columns?: {
       column_name: string
       null_pct?: number
-      distinct_count?: number
+      unique_count?: number
       min?: string | number
       max?: string | number
       mean?: number

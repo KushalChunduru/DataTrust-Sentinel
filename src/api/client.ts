@@ -13,7 +13,11 @@ import type {
   LineageGraph,
   LineageIngestResult,
   OpenLineageEvent,
+  Contract,
+  ContractCompliance,
   ProfileSnapshot,
+  ProfilingRun,
+  SchemaChangeSummary,
   RuleExecution,
   SchemaChange,
   SensitivityLabel,
@@ -150,7 +154,8 @@ export const api = {
   createRule: (body: any) => request<any>('/rules', { method: 'POST', body: JSON.stringify(body) }),
   deleteRule: (id: string) => request<void>(`/rules/${id}`, { method: 'DELETE' }),
 
-  acknowledgeAnomaly: (id: string) => request<any>(`/anomalies/${id}/acknowledge`, { method: 'PATCH' }),
+  acknowledgeAnomaly: (id: string, data: { label: 'TP' | 'FP'; comment?: string }) =>
+    request<any>(`/anomalies/${id}/acknowledge`, { method: 'PATCH', body: JSON.stringify(data) }),
 
   updateSource: (id: string, body: any) => request<any>(`/sources/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
   deleteSource: (id: string) => request<void>(`/sources/${id}`, { method: 'DELETE' }),
@@ -159,11 +164,15 @@ export const api = {
   createAlertChannel: (body: any) => request<any>('/alerts/channels', { method: 'POST', body: JSON.stringify(body) }),
   deleteAlertChannel: (id: string) => request<void>(`/alerts/channels/${id}`, { method: 'DELETE' }),
 
-  listProfilingRuns: (limit = 50) => request<CursorPage<any>>(`/profiling/runs?limit=${limit}`),
+  listProfilingRuns: () => request<ProfilingRun[]>('/profiling/runs'),
+  listSchemaChanges: (limit = 100) => request<CursorPage<SchemaChangeSummary>>(`/assets/schema-changes?limit=${limit}`),
+  getContracts: () => request<CursorPage<Contract>>('/contracts?limit=50'),
+  getContractCompliance: (id: string) => request<ContractCompliance>(`/contracts/${id}/compliance`),
+  updateRule: (id: string, data: { enabled: boolean }) => request<{ id: string }>(`/rules/${id}`, put(data)),
 
   listSchedulerJobs: () => request<any>('/scheduler/jobs'),
 
-  triggerProfiling: (body: any) => request<any>('/profiling/runs', { method: 'POST', body: JSON.stringify(body) }),
+  triggerProfiling: (assetId: string) => request<ProfilingRun>(`/profiling/runs${query({ asset_id: assetId })}`, post()),
 
   uploadCsv: (file: File) => {
     const formData = new FormData()
@@ -209,6 +218,7 @@ export const api = {
   acknowledgeSchemaChange: (assetId: string, changeId: string) =>
     request<SchemaChange>(`/assets/${assetId}/schema-changes/${changeId}/acknowledge`, post()),
   getLatestProfile: (assetId: string) => request<ProfileSnapshot>(`/assets/${assetId}/profile/latest`),
+  getIncidentEvents: (id: string) => request<{ id: string; event_type: string; created_at: string }[]>(`/incidents/${id}/events`),
   getRuleResults: (ruleId: string) => request<{ status: string; created_at: string }[]>(`/rules/${ruleId}/results`),
   getAssetDrift: (assetId: string) => request<DriftReport>(`/assets/${assetId}/drift`),
 

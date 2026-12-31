@@ -82,7 +82,7 @@ async function fromApi(id: string): Promise<AssetDetailData> {
         name: c.name,
         dataType: c.data_type,
         nullPercent: s?.null_pct ?? 0,
-        distinctCount: s?.distinct_count ?? 0,
+        distinctCount: s?.unique_count ?? 0,
         min: s?.min ?? null,
         max: s?.max ?? null,
         mean: s?.mean ?? null,

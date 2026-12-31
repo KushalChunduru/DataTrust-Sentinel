@@ -55,3 +55,16 @@ class ColumnResponse(ORMBase):
     sensitivity_label: str | None
     tags: list[str]
     created_at: datetime
+
+
+class SchemaChangeSummary(ORMBase):
+    id: uuid.UUID
+    asset_id: uuid.UUID
+    asset_name: str
+    change_type: str
+    column_name: str | None
+    previous_value: str | None
+    current_value: str | None
+    severity: str
+    detected_at: datetime
+    acknowledged_at: datetime | None

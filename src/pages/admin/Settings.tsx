@@ -1,13 +1,8 @@
-import { useState } from 'react'
-import { Check } from 'lucide-react'
 
 export default function AdminSettings() {
-  const [toast, setToast] = useState<string | null>(null)
-  function showToast(msg: string) { setToast(msg); setTimeout(() => setToast(null), 3000) }
-
   return (
     <div className="space-y-6">
-      {toast && <div className="fixed top-4 right-4 z-50 bg-charcoal text-white px-4 py-2.5 rounded-card shadow-lg flex items-center gap-2 text-sm"><Check size={16} className="text-success" /> {toast}</div>}
+      <p className="text-sm bg-yellow-50 border border-yellow-200 rounded-input px-3 py-2">Settings have no API yet. The values below are examples and cannot be saved.</p>
       <h1 className="text-xl font-semibold text-charcoal">Platform Settings</h1>
 
       <div className="grid grid-cols-2 gap-6">
@@ -114,7 +109,7 @@ export default function AdminSettings() {
       </div>
 
       <div className="flex justify-end">
-        <button onClick={() => showToast('Settings saved')} className="px-6 py-2 bg-fujitsu-red text-white text-sm font-medium rounded-input hover:bg-fujitsu-red-hover">Save Settings</button>
+        <button disabled className="px-6 py-2 bg-fujitsu-red text-white text-sm font-medium rounded-input opacity-50 cursor-not-allowed">Save Settings</button>
       </div>
     </div>
   )

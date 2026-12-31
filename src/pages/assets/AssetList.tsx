@@ -23,18 +23,16 @@ export default function AssetList() {
           api.listSources(100),
         ])
         if (cancelled) return
-        if (astRes.items.length > 0 || srcRes.items.length > 0) {
-          setLive(true)
-          setApiAssets(astRes.items)
-          setApiSources(srcRes.items)
-        }
+        setLive(true)
+        setApiAssets(astRes.items)
+        setApiSources(srcRes.items)
       } catch { /* fallback to mock */ }
     }
     load()
     return () => { cancelled = true }
   }, [])
 
-  const assets = live && apiAssets.length > 0 ? apiAssets.map((a: any) => ({
+  const assets = live ? apiAssets.map((a: any) => ({
     id: a.id,
     name: a.name,
     fullName: a.fully_qualified_name ?? a.name,
@@ -48,7 +46,7 @@ export default function AssetList() {
     lastProfiled: a.last_profiled_at ?? a.updated_at ?? a.created_at,
   })) : mockAssets
 
-  const sources = live && apiSources.length > 0
+  const sources = live
     ? apiSources.map((s: any) => s.name)
     : dataSources.map(s => s.name)
 

@@ -1,6 +1,6 @@
 import uuid
 from datetime import UTC, datetime
-from typing import Literal
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
@@ -13,7 +13,7 @@ from app.ml.drift import detect_drift_from_profiles, drift_report_to_dict
 from app.models.asset import Asset, Column, SchemaSnapshot
 from app.models.schema_change import SchemaChangeEvent
 from app.models.user import User
-from app.schemas.asset import AssetResponse, AssetUpdate, ColumnResponse
+from app.schemas.asset import AssetResponse, AssetUpdate, ColumnResponse, SchemaChangeSummary
 from app.schemas.common import CursorPage
 from app.services.cache import get_or_set
 from app.services.data_access import recent_snapshots
@@ -51,6 +51,29 @@ async def list_assets(
 
     key = f"{source_id}:{domain}:{sort}:{order}:{pagination['cursor']}:{pagination['limit']}"
     return await get_or_set("asset_lists", key, build)
+
+
+# Declared before "/{asset_id}" so the fixed path is not read as an asset id.
+@router.get("/schema-changes", response_model=CursorPage[SchemaChangeSummary])
+async def list_all_schema_changes(
+    pagination: dict = Depends(cursor_params),
+    db: AsyncSession = Depends(get_session),
+    _auth=require_permission("assets", "r"),
+) -> Any:
+    """Schema changes across all assets, newest first, cursor paginated."""
+    query = await apply_cursor(
+        db, select(SchemaChangeEvent), SchemaChangeEvent, SchemaChangeEvent.detected_at, pagination
+    )
+    events = list((await db.execute(query)).scalars().all())
+    has_more = len(events) > pagination["limit"]
+    events = events[: pagination["limit"]]
+    rows = await db.execute(select(Asset.id, Asset.name).where(Asset.id.in_({e.asset_id for e in events})))
+    names = {asset_id: name for asset_id, name in rows.all()}
+    fields = [f for f in SchemaChangeSummary.model_fields if f != "asset_name"]
+    items = [
+        SchemaChangeSummary(asset_name=names.get(e.asset_id, ""), **{f: getattr(e, f) for f in fields}) for e in events
+    ]
+    return CursorPage(items=items, next_cursor=str(events[-1].id) if has_more else None, has_more=has_more)
 
 
 async def _profile_response(db: AsyncSession, asset_id: uuid.UUID, newest: bool) -> dict:
