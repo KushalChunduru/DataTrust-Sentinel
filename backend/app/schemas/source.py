@@ -1,0 +1,34 @@
+import uuid
+from datetime import datetime
+
+from pydantic import BaseModel, Field
+
+from app.schemas.common import ORMBase
+
+
+class SourceCreate(BaseModel):
+    name: str = Field(max_length=255)
+    description: str | None = None
+    source_type: str = Field(max_length=50)
+    connection_params: dict = Field(default_factory=dict)
+
+
+class SourceUpdate(BaseModel):
+    name: str | None = Field(None, max_length=255)
+    description: str | None = None
+    source_type: str | None = Field(None, max_length=50)
+    connection_params: dict | None = None
+    status: str | None = Field(None, max_length=20)
+
+
+class SourceResponse(ORMBase):
+    id: uuid.UUID
+    org_id: uuid.UUID
+    name: str
+    description: str | None
+    source_type: str
+    connection_params: dict
+    status: str
+    last_scan_at: datetime | None
+    created_at: datetime
+    updated_at: datetime
