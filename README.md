@@ -4,6 +4,9 @@
     <strong>AI-Assisted Data Quality & Observability Platform</strong>
   </p>
   <p align="center">
+    <a href="https://github.com/KushalChunduru/DataTrust-Sentinel/actions/workflows/ci.yml"><img alt="CI status" src="https://github.com/KushalChunduru/DataTrust-Sentinel/actions/workflows/ci.yml/badge.svg"></a>
+  </p>
+  <p align="center">
     <a href="#features">Features</a> · <a href="#screenshots">Screenshots</a> · <a href="#quick-start">Quick Start</a> · <a href="#architecture">Architecture</a> · <a href="#team">Team</a>
   </p>
 </p>

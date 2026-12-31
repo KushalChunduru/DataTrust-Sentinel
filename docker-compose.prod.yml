@@ -1,5 +1,3 @@
-version: "3.9"
-
 services:
   postgres:
     image: postgres:17-alpine
@@ -23,11 +21,12 @@ services:
     deploy:
       resources:
         limits:
+          cpus: '1.0'
           memory: 512M
     logging:
       driver: json-file
       options:
-        max-size: "10m"
+        max-size: "50m"
         max-file: "3"
 
   redis:
@@ -48,11 +47,30 @@ services:
     deploy:
       resources:
         limits:
+          cpus: '1.0'
           memory: 300M
     logging:
       driver: json-file
       options:
-        max-size: "10m"
+        max-size: "50m"
+        max-file: "3"
+
+  # Applies database migrations, then exits; the API starts only after it succeeds.
+  migrate:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    command: alembic upgrade head
+    environment:
+      DTS_DATABASE_URL: postgresql+asyncpg://datatrust:${DTS_DB_PASSWORD:-datatrust}@postgres:5432/datatrust
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
         max-file: "3"
 
   api:
@@ -69,6 +87,9 @@ services:
       FORWARDED_ALLOW_IPS: "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
       DTS_LOG_LEVEL: WARNING
       DTS_CORS_ORIGINS: '["https://localhost"]'
+      DTS_UPLOAD_DIR: /var/lib/datatrust/uploads
+    volumes:
+      - uploads_prod:/var/lib/datatrust/uploads
     command: >
       gunicorn app.main:app
       --worker-class uvicorn.workers.UvicornWorker
@@ -81,6 +102,8 @@ services:
     expose:
       - "8000"
     depends_on:
+      migrate:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
       redis:
@@ -95,15 +118,19 @@ services:
     deploy:
       resources:
         limits:
+          cpus: '1.0'
           memory: 1G
     logging:
       driver: json-file
       options:
-        max-size: "10m"
-        max-file: "5"
+        max-size: "50m"
+        max-file: "3"
 
   nginx:
-    image: nginx:alpine
+    # Serves the built frontend and proxies /api to the API.
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend
     container_name: dts-nginx-prod
     ports:
       - "80:80"
@@ -123,13 +150,15 @@ services:
     deploy:
       resources:
         limits:
+          cpus: '1.0'
           memory: 128M
     logging:
       driver: json-file
       options:
-        max-size: "10m"
+        max-size: "50m"
         max-file: "3"
 
 volumes:
   pgdata_prod:
   redisdata_prod:
+  uploads_prod:
