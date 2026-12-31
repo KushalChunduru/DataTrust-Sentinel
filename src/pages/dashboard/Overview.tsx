@@ -56,14 +56,14 @@ export default function Overview() {
   const anomalies = apiAnomalies.length > 0 ? apiAnomalies : mockAnomalies
 
   const globalTrustScore = live && apiAssets.length > 0
-    ? Math.round(apiAssets.reduce((s: number, a: any) => s + (a.quality_score ?? a.trust_score ?? 0), 0) / (apiAssets.length || 1))
+    ? Math.round(apiAssets.reduce((s: number, a: any) => s + (a.quality_score ?? 0) * 100, 0) / (apiAssets.length || 1))
     : Math.round(mockDomainHealth.reduce((s, d) => s + d.trustScore, 0) / mockDomainHealth.length)
 
   const donutData = live && apiAssets.length > 0
     ? [
-        { name: 'Healthy (≥85)', value: apiAssets.filter((a: any) => (a.quality_score ?? 0) >= 85).length, color: '#00875A' },
-        { name: 'Warning (70-84)', value: apiAssets.filter((a: any) => (a.quality_score ?? 0) >= 70 && (a.quality_score ?? 0) < 85).length, color: '#FFAB00' },
-        { name: 'Critical (<70)', value: apiAssets.filter((a: any) => (a.quality_score ?? 0) < 70).length, color: '#DE350B' },
+        { name: 'Healthy (≥85)', value: apiAssets.filter((a: any) => (a.quality_score ?? 0) >= 0.85).length, color: '#00875A' },
+        { name: 'Warning (70-84)', value: apiAssets.filter((a: any) => (a.quality_score ?? 0) >= 0.7 && (a.quality_score ?? 0) < 0.85).length, color: '#FFAB00' },
+        { name: 'Critical (<70)', value: apiAssets.filter((a: any) => (a.quality_score ?? 0) < 0.7).length, color: '#DE350B' },
       ]
     : [
         { name: 'Healthy (≥85)', value: mockAssets.filter(a => a.trustScore >= 85).length, color: '#00875A' },

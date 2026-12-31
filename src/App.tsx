@@ -1,5 +1,7 @@
 import { Routes, Route, Navigate } from 'react-router-dom'
 import Layout from './components/Layout'
+import ProtectedRoute from './components/ProtectedRoute'
+import Login from './pages/auth/Login'
 import Overview from './pages/dashboard/Overview'
 import DomainHealth from './pages/dashboard/DomainHealth'
 import TrustTrends from './pages/dashboard/TrustTrends'
@@ -36,7 +38,8 @@ import PlatformHealth from './pages/admin/PlatformHealth'
 export default function App() {
   return (
     <Routes>
-      <Route path="/" element={<Layout />}>
+      <Route path="login" element={<Login />} />
+      <Route path="/" element={<ProtectedRoute><Layout /></ProtectedRoute>}>
         <Route index element={<Navigate to="/dashboard" replace />} />
 
         {/* Dashboard */}

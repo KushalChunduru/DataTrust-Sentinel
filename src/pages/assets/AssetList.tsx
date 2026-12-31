@@ -40,7 +40,7 @@ export default function AssetList() {
     fullName: a.fully_qualified_name ?? a.name,
     sourceName: a.source_id ? (apiSources.find((s: any) => s.id === a.source_id)?.name ?? '—') : '—',
     domain: a.domain ?? '—',
-    trustScore: a.trust_score ?? 0,
+    trustScore: Math.round((a.quality_score ?? 0) * 100),
     sensitivityLabel: a.sensitivity_label ?? 'Internal',
     rowCount: a.row_count ?? 0,
     columnCount: a.column_count ?? 0,

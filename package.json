@@ -15,7 +15,8 @@
     "react-router-dom": "^7.1.0",
     "recharts": "^2.15.0",
     "@xyflow/react": "^12.4.0",
-    "lucide-react": "^0.469.0"
+    "lucide-react": "^0.469.0",
+    "zustand": "^4.5.7"
   },
   "devDependencies": {
     "@types/react": "^19.1.0",

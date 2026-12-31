@@ -1,7 +1,8 @@
 import { useState } from 'react'
-import { Search, Bell, ChevronDown, User } from 'lucide-react'
+import { Search, Bell, ChevronDown, User, LogOut } from 'lucide-react'
 import type { UserRole } from '../data/types'
 import { users } from '../data/mockData'
+import { useAuthStore } from '../store/authStore'
 
 interface Props {
   currentRole: UserRole
@@ -16,7 +17,14 @@ const envs = ['Production', 'Staging', 'Development'] as const
 export default function Topbar({ currentRole, onRoleChange, environment, onEnvironmentChange }: Props) {
   const [showNotifications, setShowNotifications] = useState(false)
   const [showUserMenu, setShowUserMenu] = useState(false)
-  const currentUser = users[0]
+  const { user, isDemo, logout } = useAuthStore()
+  const currentUser = user
+    ? {
+        name: user.display_name,
+        email: user.email,
+        avatar: user.display_name.split(/\s+/).map(part => part[0]).join('').slice(0, 2).toUpperCase(),
+      }
+    : users[0]
 
   const envColor = environment === 'Production' ? 'bg-success' : environment === 'Staging' ? 'bg-warning' : 'bg-info'
 
@@ -95,7 +103,7 @@ export default function Topbar({ currentRole, onRoleChange, environment, onEnvir
                 <p className="text-sm font-medium">{currentUser.name}</p>
                 <p className="text-xs text-medium-grey">{currentUser.email}</p>
               </div>
-              <div className="p-2 border-b border-gray-100">
+              {isDemo && <div className="p-2 border-b border-gray-100">
                 <p className="text-xs text-medium-grey px-2 py-1">Switch Role (Demo)</p>
                 {roles.map(role => (
                   <button
@@ -108,10 +116,16 @@ export default function Topbar({ currentRole, onRoleChange, environment, onEnvir
                     {role}
                   </button>
                 ))}
-              </div>
+              </div>}
               <div className="p-2">
                 <button className="w-full text-left px-2 py-1.5 text-sm hover:bg-light-grey rounded flex items-center gap-2">
                   <User size={14} /> Profile
+                </button>
+                <button
+                  onClick={() => void logout()}
+                  className="w-full text-left px-2 py-1.5 text-sm hover:bg-light-grey rounded flex items-center gap-2"
+                >
+                  <LogOut size={14} /> {isDemo ? 'Exit demo' : 'Sign out'}
                 </button>
               </div>
             </div>

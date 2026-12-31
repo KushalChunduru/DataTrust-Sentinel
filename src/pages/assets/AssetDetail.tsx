@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { useParams, Link } from 'react-router-dom'
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, AreaChart, Area, CartesianGrid, LineChart, Line } from 'recharts'
-import { assets, columnProfiles, qualityRules, anomalies, anomalyTimeSeries, classificationResults } from '../../data/mockData'
+import { useAssetDetail } from '../../api/useAssetDetail'
+import { anomalyTimeSeries } from '../../data/mockData'
 import TrustScoreBadge from '../../components/TrustScoreBadge'
 import SensitivityBadge from '../../components/SensitivityBadge'
 import StatusBadge from '../../components/StatusBadge'
@@ -11,14 +12,11 @@ const tabs = ['Profile', 'Rules', 'Anomalies', 'Lineage', 'Classification', 'His
 export default function AssetDetail() {
   const { id } = useParams()
   const [activeTab, setActiveTab] = useState('Profile')
-  const asset = assets.find(a => a.id === id)
+  const { data, loading } = useAssetDetail(id)
 
-  if (!asset) return <div className="p-8 text-center text-medium-grey">Asset not found</div>
-
-  const cols = columnProfiles.filter(c => c.assetId === asset.id)
-  const rules = qualityRules.filter(r => r.assetId === asset.id)
-  const anomalyList = anomalies.filter(a => a.assetId === asset.id)
-  const classifications = classificationResults.filter(c => c.assetId === asset.id)
+  if (loading) return <div className="p-8 text-center text-medium-grey">Loading asset</div>
+  if (!data) return <div className="p-8 text-center text-medium-grey">Asset not found</div>
+  const { asset, cols, rules, anomalyList, classifications, isSample } = data
 
   const historyData = asset.trustScoreTrend.map((s, i) => ({ day: `Day ${i + 1}`, score: s }))
 
@@ -158,7 +156,7 @@ export default function AssetDetail() {
 
           {activeTab === 'Anomalies' && (
             <div className="space-y-4">
-              {anomalyList.length > 0 && (
+              {isSample && anomalyList.length > 0 && (
                 <ResponsiveContainer width="100%" height={200}>
                   <AreaChart data={anomalyTimeSeries['null_rate_customer_id']?.slice(-30) || []}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
