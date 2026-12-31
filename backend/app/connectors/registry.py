@@ -22,10 +22,7 @@ def get_connector(config: dict[str, Any]) -> BaseConnector:
     if not conn_type:
         raise ValueError("Connection config must have a 'type' field")
     if conn_type not in _REGISTRY:
-        raise ValueError(
-            f"Unknown connector type '{conn_type}'. "
-            f"Registered: {', '.join(_REGISTRY.keys())}"
-        )
+        raise ValueError(f"Unknown connector type '{conn_type}'. Registered: {', '.join(_REGISTRY.keys())}")
     cls = _REGISTRY[conn_type]
     base_config = ConnectionConfig(
         name=config.get("name", conn_type),

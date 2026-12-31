@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -16,10 +16,7 @@ class DimensionWeights(RequestModel):
 
     @model_validator(mode="after")
     def weights_sum_to_one(self) -> "DimensionWeights":
-        total = (
-            self.completeness + self.accuracy + self.consistency
-            + self.timeliness + self.uniqueness + self.validity
-        )
+        total = self.completeness + self.accuracy + self.consistency + self.timeliness + self.uniqueness + self.validity
         if abs(total - 1.0) > 0.01:
             raise ValueError(f"Dimension weights must sum to 1.0, got {total:.4f}")
         return self
@@ -62,8 +59,23 @@ class DimensionBreakdown(BaseModel):
     score: float | None
 
 
+class DomainAssetSummary(BaseModel):
+    id: uuid.UUID
+    name: str
+    asset_type: str
+    criticality: int
+    trust_score: float | None
+
+
+class TrendPoint(BaseModel):
+    date: date
+    trust_score: float
+
+
 class DomainDetailResponse(DomainResponse):
     dimensions: list[DimensionBreakdown]
+    assets: list[DomainAssetSummary] = []
+    trend: list[TrendPoint] = []
 
 
 class DomainHealthResponse(BaseModel):
@@ -74,3 +86,5 @@ class DomainHealthResponse(BaseModel):
     total_rules: int
     active_anomalies: int
     avg_trust_score: float | None
+    trust_score: float | None = None  # weighted by criticality, 0-100
+    slo_compliance_pct: float | None = None  # None until the domain has a data contract

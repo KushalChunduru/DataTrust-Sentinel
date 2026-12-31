@@ -11,7 +11,7 @@ import re
 import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 import pandas as pd
@@ -19,9 +19,8 @@ import sqlparse
 from sqlparse import tokens as T
 
 from app.connectors.base import QueryBudget
-from app.services.data_access import FileSource, LiveSource
-
 from app.metrics import rule_execution_total
+from app.services.data_access import FileSource, LiveSource
 
 logger = logging.getLogger(__name__)
 
@@ -69,8 +68,7 @@ class RuleExecutor(ABC):
         return result
 
     @abstractmethod
-    async def check(self, config, profile, source, meta) -> ExecutionResult:
-        ...
+    async def check(self, config, profile, source, meta) -> ExecutionResult: ...
 
 
 def _verdict(passed: bool, actual: str, expected: str, **details: Any) -> ExecutionResult:
@@ -116,8 +114,11 @@ class NotNullExecutor(RuleExecutor):
         threshold = float(config.get("threshold", 0.0))
         null_pct = column.get("null_pct", 0.0)
         return _verdict(
-            null_pct <= threshold, f"{null_pct}%", f"<= {threshold}% null",
-            null_pct=null_pct, null_count=column.get("null_count", 0),
+            null_pct <= threshold,
+            f"{null_pct}%",
+            f"<= {threshold}% null",
+            null_pct=null_pct,
+            null_count=column.get("null_count", 0),
         )
 
 
@@ -129,8 +130,11 @@ class UniqueExecutor(RuleExecutor):
         unique = column.get("unique_count", 0)
         unique_pct = (unique / non_null) * 100.0 if non_null else 100.0
         return _verdict(
-            unique_pct >= threshold, f"{unique_pct:.2f}%", f">= {threshold}% unique",
-            unique_count=unique, non_null_count=non_null,
+            unique_pct >= threshold,
+            f"{unique_pct:.2f}%",
+            f">= {threshold}% unique",
+            unique_count=unique,
+            non_null_count=non_null,
         )
 
 
@@ -153,8 +157,11 @@ class RangeExecutor(RuleExecutor):
 
         passed = (low is None or actual_min >= low) and (high is None or actual_max <= high)
         return _verdict(
-            bool(passed), f"[{actual_min}, {actual_max}]", f"[{low}, {high}]",
-            actual_min=str(actual_min), actual_max=str(actual_max),
+            bool(passed),
+            f"[{actual_min}, {actual_max}]",
+            f"[{low}, {high}]",
+            actual_min=str(actual_min),
+            actual_max=str(actual_max),
         )
 
 
@@ -177,8 +184,12 @@ class PatternExecutor(RuleExecutor):
         total, matched = await source.pattern_counts(column, pattern, _budget(config, 100_000, 30.0))
         match_pct = (matched / total) * 100.0 if total else 100.0
         return _verdict(
-            match_pct >= threshold, f"{match_pct:.2f}%", f">= {threshold}% matching",
-            total=total, matched=matched, pattern=pattern,
+            match_pct >= threshold,
+            f"{match_pct:.2f}%",
+            f">= {threshold}% matching",
+            total=total,
+            matched=matched,
+            pattern=pattern,
         )
 
 
@@ -200,8 +211,8 @@ class FreshnessExecutor(RuleExecutor):
         if isinstance(last, str):
             last = datetime.fromisoformat(last)
         if last.tzinfo is None:
-            last = last.replace(tzinfo=timezone.utc)
-        age = (datetime.now(timezone.utc) - last).total_seconds() / 3600.0
+            last = last.replace(tzinfo=UTC)
+        age = (datetime.now(UTC) - last).total_seconds() / 3600.0
         return _verdict(age <= sla_hours, f"{age:.1f}h", f"<= {sla_hours}h", age_hours=round(age, 2))
 
 
@@ -248,8 +259,11 @@ class DistributionExecutor(RuleExecutor):
             and (stddev_max is None or stddev <= stddev_max)
         )
         return _verdict(
-            passed, f"mean={mean}, stddev={stddev}",
-            f"mean in [{mean_min}, {mean_max}], stddev <= {stddev_max}", mean=mean, stddev=stddev,
+            passed,
+            f"mean={mean}, stddev={stddev}",
+            f"mean in [{mean_min}, {mean_max}], stddev <= {stddev_max}",
+            mean=mean,
+            stddev=stddev,
         )
 
 
@@ -259,9 +273,7 @@ class SchemaExecutor(RuleExecutor):
     async def check(self, config, profile, source, meta):
         if not profile or not profile.get("columns"):
             raise ValueError("No profile data")
-        actual = {
-            c["column_name"]: {c.get("data_type"), c.get("logical_type")} for c in profile["columns"]
-        }
+        actual = {c["column_name"]: {c.get("data_type"), c.get("logical_type")} for c in profile["columns"]}
         expected_columns = config.get("expected_columns")
         if not expected_columns:
             previous = meta.get("previous_columns")
@@ -278,8 +290,12 @@ class SchemaExecutor(RuleExecutor):
             if name in actual and dtype != "any" and dtype not in actual[name]
         ]
         return _verdict(
-            not missing and not mismatches, f"{len(actual)} columns", f"{len(expected)} columns",
-            missing=missing, extra=extra, type_mismatches=mismatches,
+            not missing and not mismatches,
+            f"{len(actual)} columns",
+            f"{len(expected)} columns",
+            missing=missing,
+            extra=extra,
+            type_mismatches=mismatches,
         )
 
 
@@ -295,7 +311,9 @@ class CardinalityExecutor(RuleExecutor):
             permitted = {str(v) for v in allowed}
             unexpected = sorted({str(v) for v in values} - permitted)
             return _verdict(
-                not unexpected, f"{len(unexpected)} unexpected values", f"values in {sorted(permitted)}",
+                not unexpected,
+                f"{len(unexpected)} unexpected values",
+                f"values in {sorted(permitted)}",
                 unexpected=unexpected[:20],
             )
         low = _first(config, "min", "min_distinct", default=0)
@@ -318,9 +336,7 @@ class CustomSQLExecutor(RuleExecutor):
         if df.shape == (1, 1) and str(df.columns[0]).lower().startswith(("count", "violation")):
             violations = int(df.iloc[0, 0] or 0)
         threshold = int(config.get("threshold", 0))
-        return _verdict(
-            violations <= threshold, str(violations), f"<= {threshold} violations", violations=violations
-        )
+        return _verdict(violations <= threshold, str(violations), f"<= {threshold} violations", violations=violations)
 
 
 EXECUTOR_REGISTRY: dict[str, type[RuleExecutor]] = {

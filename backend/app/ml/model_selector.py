@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from enum import Enum
+from enum import StrEnum
 
 import numpy as np
 from numpy.typing import NDArray
@@ -12,7 +12,7 @@ from numpy.typing import NDArray
 logger = logging.getLogger(__name__)
 
 
-class ModelChoice(str, Enum):
+class ModelChoice(StrEnum):
     ZSCORE = "zscore"
     IQR = "iqr"
     PROPHET = "prophet"
@@ -101,8 +101,7 @@ def select_model(
 
     if n < 30:
         reason = (
-            f"Selected Z-score/IQR: insufficient history ({n} points < 30 minimum), "
-            "using simple statistical methods"
+            f"Selected Z-score/IQR: insufficient history ({n} points < 30 minimum), using simple statistical methods"
         )
         return SelectionResult(
             model=ModelChoice.ZSCORE,

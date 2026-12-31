@@ -1,64 +1,26 @@
 import uuid
-from datetime import datetime, timezone
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_session
 from app.auth import require_permission
-from app.models.asset import Asset
+from app.models.asset import Asset, SchemaSnapshot
 from app.models.job import Job
 from app.schemas.job import JobResponse
+from app.services.data_access import recent_snapshots
+from app.services.job_runner import run_pipeline_job
+from app.services.profile_comparator import compare_profiles
 
 router = APIRouter()
-
-
-async def _execute_pipeline(job_id: uuid.UUID, asset_id: uuid.UUID, org_id: uuid.UUID, db_url: str) -> None:
-    import logging
-
-    from sqlalchemy.ext.asyncio import AsyncSession as AS, create_async_engine
-    from sqlalchemy.orm import sessionmaker
-
-    from app.scheduler.jobs import run_full_pipeline
-
-    logger = logging.getLogger(__name__)
-    engine = create_async_engine(db_url, echo=False)
-    async_session = sessionmaker(engine, class_=AS, expire_on_commit=False)
-
-    async with async_session() as session:
-        job = await session.get(Job, job_id)
-        if not job:
-            return
-
-        job.status = "running"
-        job.started_at = datetime.now(timezone.utc)
-        job.progress_percent = 10
-        await session.commit()
-
-        try:
-            result = await run_full_pipeline(str(asset_id), str(org_id), session)
-            job.status = "completed"
-            job.progress_percent = 100
-            job.result = result
-            job.completed_at = datetime.now(timezone.utc)
-        except Exception as e:
-            logger.error("Pipeline failed for job %s: %s", job_id, e)
-            await session.rollback()  # drop partial pipeline writes before recording the failure
-            job = await session.get(Job, job_id)
-            job.status = "failed"
-            job.error_message = str(e)
-            job.completed_at = datetime.now(timezone.utc)
-
-        await session.commit()
-
-    await engine.dispose()
 
 
 @router.post("/runs", response_model=JobResponse, status_code=202)
 async def trigger_profiling(
     asset_id: uuid.UUID,
     background_tasks: BackgroundTasks,
+    mode: str = Query("full", pattern="^(full|incremental)$"),
     _auth=require_permission("sources", "c"),
     db: AsyncSession = Depends(get_session),
 ):
@@ -70,14 +32,14 @@ async def trigger_profiling(
         org_id=_auth.org_id,
         job_type="profile",
         status="queued",
+        result={"asset_id": str(asset_id)},
     )
     db.add(job)
     await db.flush()
     await db.refresh(job)
     await db.commit()  # the background task reads the job in its own session
 
-    from app.config import settings
-    background_tasks.add_task(_execute_pipeline, job.id, asset_id, _auth.org_id, settings.DATABASE_URL)
+    background_tasks.add_task(run_pipeline_job, job.id, asset_id, _auth.org_id, mode == "incremental")
 
     return JobResponse.model_validate(job)
 
@@ -94,6 +56,8 @@ async def list_profiling_runs(
         .order_by(Job.created_at.desc())
         .limit(50)
     )
+    if asset_id:
+        query = query.where(Job.result["asset_id"].astext == str(asset_id))
     result = await db.execute(query)
     return [JobResponse.model_validate(j) for j in result.scalars().all()]
 
@@ -110,23 +74,52 @@ async def get_profiling_run(
     return JobResponse.model_validate(job)
 
 
+async def _compare(db: AsyncSession, run_a: uuid.UUID, run_b: uuid.UUID, sigmas: float) -> dict:
+    """``run_a`` and ``run_b`` are profiling job ids or snapshot ids of one asset."""
+    profiles, asset_ids = [], []
+    for run_id in (run_a, run_b):
+        snapshot = await db.get(SchemaSnapshot, run_id)
+        if snapshot:
+            profiles.append(snapshot.columns_json)
+            asset_ids.append(str(snapshot.asset_id))
+            continue
+        job = await db.get(Job, run_id)
+        if not job or job.job_type != "profile" or not (job.result or {}).get("profile"):
+            raise HTTPException(status_code=404, detail=f"Profiling run {run_id} not found")
+        profiles.append(job.result["profile"])
+        asset_ids.append(job.result.get("asset_id"))
+    if asset_ids[0] != asset_ids[1]:
+        raise HTTPException(status_code=422, detail="Both runs must belong to the same asset")
+
+    history = []
+    if asset_ids[0]:
+        history = [
+            s.columns_json
+            for s in await recent_snapshots(db, uuid.UUID(asset_ids[0]), 30)
+            if isinstance(s.columns_json.get("columns"), list)
+        ]
+    diffs = compare_profiles(profiles[0], profiles[1], history, sigmas)
+    return {"run_a": str(run_a), "run_b": str(run_b), "diffs": diffs}
+
+
+@router.get("/compare")
+async def compare_runs(
+    run_a: uuid.UUID,
+    run_b: uuid.UUID,
+    sigmas: float = Query(2.0, gt=0),
+    _auth=require_permission("sources", "r"),
+    db: AsyncSession = Depends(get_session),
+):
+    return await _compare(db, run_a, run_b, sigmas)
+
+
 @router.post("/compare")
 async def compare_profiling_runs(
     job_id_a: uuid.UUID,
     job_id_b: uuid.UUID,
-    significance_threshold: float = 2.0,
+    significance_threshold: float = Query(2.0, gt=0),
     _auth=require_permission("sources", "r"),
     db: AsyncSession = Depends(get_session),
 ):
-    from app.services.incremental_profiler import compare_profiles
-
-    job_a = await db.get(Job, job_id_a)
-    job_b = await db.get(Job, job_id_b)
-    if not job_a or not job_b:
-        raise HTTPException(status_code=404, detail="One or both profiling runs not found")
-
-    profile_a = job_a.result or {}
-    profile_b = job_b.result or {}
-
-    diffs = await compare_profiles(profile_a, profile_b, significance_threshold)
-    return {"job_id_a": str(job_id_a), "job_id_b": str(job_id_b), "diffs": diffs}
+    result = await _compare(db, job_id_a, job_id_b, significance_threshold)
+    return {"job_id_a": str(job_id_a), "job_id_b": str(job_id_b), "diffs": result["diffs"]}

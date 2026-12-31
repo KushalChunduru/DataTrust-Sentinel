@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import cursor_params, get_session
 from app.auth import require_permission
+from app.models.asset import Asset
 from app.models.source import Source
 from app.schemas.common import CursorPage
 from app.schemas.source import SourceCreate, SourceResponse, SourceUpdate
@@ -105,4 +106,7 @@ async def delete_source(
     source = await db.get(Source, source_id)
     if not source:
         raise HTTPException(status_code=404, detail="Source not found")
+    in_use = await db.execute(select(Asset.id).where(Asset.source_id == source.id).limit(1))
+    if in_use.first():
+        raise HTTPException(status_code=409, detail="The source still has assets; delete or move them first")
     await db.delete(source)

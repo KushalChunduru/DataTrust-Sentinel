@@ -101,7 +101,14 @@ RULE_TEMPLATES: list[dict[str, Any]] = [
 
 
 ALLOWED_OVERRIDES = {
-    "column", "target_table", "target_column", "threshold", "sla_hours", "min", "max", "pattern",
+    "column",
+    "target_table",
+    "target_column",
+    "threshold",
+    "sla_hours",
+    "min",
+    "max",
+    "pattern",
     "allowed_values",
 }
 

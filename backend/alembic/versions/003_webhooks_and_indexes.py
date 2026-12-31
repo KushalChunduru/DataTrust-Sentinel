@@ -4,16 +4,18 @@ Revision ID: 003
 Revises: 002
 Create Date: 2026-12-31
 """
-from typing import Sequence, Union
+
+from collections.abc import Sequence
+
+import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
 
 from alembic import op
-import sqlalchemy as sa
-from sqlalchemy.dialects.postgresql import UUID, JSONB, ARRAY
 
 revision: str = "003"
-down_revision: Union[str, None] = "002"
-branch_labels: Union[str, Sequence[str], None] = None
-depends_on: Union[str, Sequence[str], None] = None
+down_revision: str | None = "002"
+branch_labels: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
@@ -48,7 +50,9 @@ def upgrade() -> None:
     # Performance indexes
     op.create_index("idx_anomaly_asset_created", "anomaly", ["asset_id", sa.text("detected_at DESC")])
     op.create_index("idx_validation_result_rule_created", "validation_result", ["rule_id", sa.text("created_at DESC")])
-    op.create_index("idx_metric_value_asset_metric", "metric_value", ["asset_id", "metric_def_id", sa.text("measured_at DESC")])
+    op.create_index(
+        "idx_metric_value_asset_metric", "metric_value", ["asset_id", "metric_def_id", sa.text("measured_at DESC")]
+    )
     op.create_index("idx_audit_event_timestamp", "audit_event", [sa.text("timestamp DESC")])
     op.create_index("idx_webhook_delivery_webhook", "webhook_delivery", ["webhook_id", sa.text("created_at DESC")])
     op.create_index("idx_alert_delivery_channel", "alert_delivery", ["channel_id", sa.text("created_at DESC")])

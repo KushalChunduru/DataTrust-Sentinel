@@ -70,7 +70,7 @@ class ProphetDetector:
         scores = np.nan_to_num(scores, nan=0.0)
 
         labels = []
-        for i, row in merged.iterrows():
+        for _i, row in merged.iterrows():
             y = row["y"]
             if np.isnan(y):
                 labels.append(Severity.NORMAL)
@@ -91,9 +91,7 @@ class ProphetDetector:
             method="prophet",
         )
 
-    def forecast(
-        self, timestamps: list, values: list[float], periods: int = 7
-    ) -> ProphetForecast:
+    def forecast(self, timestamps: list, values: list[float], periods: int = 7) -> ProphetForecast:
         if not self._fitted or self._model is None:
             raise RuntimeError("Call fit() before forecast()")
         future = self._model.make_future_dataframe(periods=periods)

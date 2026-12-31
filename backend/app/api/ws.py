@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import uuid
@@ -13,12 +14,12 @@ from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect
 from app.auth import decode_token, is_blacklisted
 from app.database import async_session_factory
 from app.models.user import User
-from app.services.event_bus import Event, EventType, subscribe
+from app.services.event_bus import Event, EventType, replay_since, subscribe, subscribe_remote
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
-_connections: set["_WsClient"] = set()
+_connections: set[_WsClient] = set()
 
 HEARTBEAT_INTERVAL = 30
 MISSED_PONG_LIMIT = 3
@@ -49,8 +50,8 @@ async def _broadcast(event: Event) -> None:
 
 
 def _register_broadcast() -> None:
-    all_types = list(EventType)
-    subscribe(all_types, _broadcast)
+    subscribe(list(EventType), _broadcast)
+    subscribe_remote(_broadcast)
 
 
 _register_broadcast()
@@ -107,17 +108,17 @@ async def ws_events(websocket: WebSocket, token: str = Query(...)):
 
             if "subscribe" in msg:
                 for name in msg["subscribe"]:
-                    try:
+                    with contextlib.suppress(ValueError):
                         client.subscriptions.add(EventType(name))
-                    except ValueError:
-                        pass
+
+            if msg.get("last_event_id"):
+                for missed in await replay_since(str(msg["last_event_id"])):
+                    await client.send_event(missed)
 
             if "unsubscribe" in msg:
                 for name in msg["unsubscribe"]:
-                    try:
+                    with contextlib.suppress(ValueError):
                         client.subscriptions.discard(EventType(name))
-                    except ValueError:
-                        pass
     except WebSocketDisconnect:
         pass
     finally:

@@ -58,4 +58,5 @@ class ComplianceMapping(BaseModel):
     data_type_detected: str
     sensitivity_category: str
     regulations: list[str]
+    handling_requirements: dict[str, list[str]] = {}
     confidence: float

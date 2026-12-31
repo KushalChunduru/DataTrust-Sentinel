@@ -36,7 +36,9 @@ async def list_monitors(
 
 
 @router.post("", response_model=MonitorResponse, status_code=201)
-async def create_monitor(body: MonitorCreate, _auth=require_permission("scheduler", "c"), db: AsyncSession = Depends(get_session)):
+async def create_monitor(
+    body: MonitorCreate, _auth=require_permission("scheduler", "c"), db: AsyncSession = Depends(get_session)
+):
     monitor = Monitor(
         org_id=_auth.org_id,
         name=body.name,
@@ -54,7 +56,9 @@ async def create_monitor(body: MonitorCreate, _auth=require_permission("schedule
 
 
 @router.get("/{monitor_id}", response_model=MonitorResponse)
-async def get_monitor(monitor_id: uuid.UUID, user=require_permission("scheduler", "r"), db: AsyncSession = Depends(get_session)):
+async def get_monitor(
+    monitor_id: uuid.UUID, user=require_permission("scheduler", "r"), db: AsyncSession = Depends(get_session)
+):
     monitor = await db.get(Monitor, monitor_id)
     if not monitor:
         raise HTTPException(status_code=404, detail="Monitor not found")
@@ -81,7 +85,9 @@ async def update_monitor(
 
 
 @router.delete("/{monitor_id}", status_code=204)
-async def delete_monitor(monitor_id: uuid.UUID, _auth=require_permission("scheduler", "d"), db: AsyncSession = Depends(get_session)):
+async def delete_monitor(
+    monitor_id: uuid.UUID, _auth=require_permission("scheduler", "d"), db: AsyncSession = Depends(get_session)
+):
     monitor = await db.get(Monitor, monitor_id)
     if not monitor:
         raise HTTPException(status_code=404, detail="Monitor not found")

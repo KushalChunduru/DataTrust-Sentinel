@@ -2,22 +2,24 @@ import uuid
 from collections import deque
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import or_, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import cursor_params, get_session
 from app.api.pagination import apply_cursor
 from app.auth import require_permission
 from app.models.asset import Asset
-from app.models.lineage import LineageEdge
+from app.models.lineage import LineageEdge, LineageEvent
 from app.schemas.common import CursorPage
 from app.schemas.lineage import (
     ImpactNode,
     LineageEdgeResponse,
     LineageGraph,
+    LineageIngestResponse,
     LineageNode,
     OpenLineageEvent,
 )
+from app.services.cache import get_or_set
 
 router = APIRouter()
 
@@ -25,33 +27,31 @@ router = APIRouter()
 @router.get("/graph", response_model=LineageGraph)
 async def get_lineage_graph(
     db: AsyncSession = Depends(get_session),
-    _auth=require_permission("assets", "r"),
+    _auth=require_permission("lineage", "r"),
 ):
-    edges_result = await db.execute(select(LineageEdge))
-    edges = list(edges_result.scalars().all())
+    async def build() -> LineageGraph:
+        edges = list((await db.execute(select(LineageEdge).order_by(LineageEdge.created_at))).scalars().all())
+        asset_ids = {e.source_asset_id for e in edges} | {e.target_asset_id for e in edges}
+        assets = []
+        if asset_ids:
+            assets = (await db.execute(select(Asset).where(Asset.id.in_(asset_ids)))).scalars().all()
+        return LineageGraph(
+            nodes=[
+                LineageNode(
+                    id=a.id,
+                    name=a.name,
+                    fully_qualified_name=a.fully_qualified_name,
+                    asset_type=a.asset_type,
+                    quality_score=a.quality_score,
+                    domain=a.domain,
+                    trust_score=None if a.quality_score is None else round(a.quality_score * 100, 2),
+                )
+                for a in assets
+            ],
+            edges=[LineageEdgeResponse.model_validate(e) for e in edges],
+        )
 
-    asset_ids = set()
-    for e in edges:
-        asset_ids.add(e.source_asset_id)
-        asset_ids.add(e.target_asset_id)
-
-    nodes = []
-    if asset_ids:
-        assets_result = await db.execute(select(Asset).where(Asset.id.in_(asset_ids)))
-        for a in assets_result.scalars().all():
-            nodes.append(LineageNode(
-                id=a.id,
-                name=a.name,
-                fully_qualified_name=a.fully_qualified_name,
-                asset_type=a.asset_type,
-                quality_score=a.quality_score,
-                domain=a.domain,
-            ))
-
-    return LineageGraph(
-        nodes=nodes,
-        edges=[LineageEdgeResponse.model_validate(e) for e in edges],
-    )
+    return await get_or_set("lineage", "graph", build)
 
 
 async def _bfs_traversal(
@@ -82,12 +82,14 @@ async def _bfs_traversal(
                 visited.add(next_id)
                 asset = await db.get(Asset, next_id)
                 if asset:
-                    result_nodes.append(ImpactNode(
-                        asset_id=asset.id,
-                        name=asset.name,
-                        asset_type=asset.asset_type,
-                        hop_distance=depth + 1,
-                    ))
+                    result_nodes.append(
+                        ImpactNode(
+                            asset_id=asset.id,
+                            name=asset.name,
+                            asset_type=asset.asset_type,
+                            hop_distance=depth + 1,
+                        )
+                    )
                     queue.append((next_id, depth + 1))
 
     return result_nodes
@@ -97,7 +99,7 @@ async def _bfs_traversal(
 async def get_downstream_impact(
     asset_id: uuid.UUID,
     db: AsyncSession = Depends(get_session),
-    _auth=require_permission("assets", "r"),
+    _auth=require_permission("lineage", "r"),
 ):
     return await _bfs_traversal(db, asset_id, "downstream")
 
@@ -106,54 +108,82 @@ async def get_downstream_impact(
 async def get_upstream_lineage(
     asset_id: uuid.UUID,
     db: AsyncSession = Depends(get_session),
-    _auth=require_permission("assets", "r"),
+    _auth=require_permission("lineage", "r"),
 ):
     return await _bfs_traversal(db, asset_id, "upstream")
 
 
-@router.post("/events", status_code=201)
+async def _resolve(db: AsyncSession, dataset) -> Asset | None:
+    for reference in (f"{dataset.namespace}.{dataset.name}", dataset.name):
+        found = await db.execute(
+            select(Asset).where(Asset.fully_qualified_name == reference).order_by(Asset.created_at).limit(1)
+        )
+        asset = found.scalar_one_or_none()
+        if asset:
+            return asset
+    return None
+
+
+@router.post("/events", response_model=LineageIngestResponse, status_code=201)
 async def ingest_openlineage_event(
     body: OpenLineageEvent,
     db: AsyncSession = Depends(get_session),
-    _auth=require_permission("sources", "c"),
+    _auth=require_permission("lineage", "c"),
 ):
-    created_edges = []
-    for input_ds in body.inputs:
-        source_result = await db.execute(
-            select(Asset).where(Asset.fully_qualified_name == f"{input_ds.namespace}.{input_ds.name}")
-        )
-        source_asset = source_result.scalars().first()
+    """Accept an OpenLineage RunEvent, keep it as received and update the lineage edges."""
+    record = LineageEvent(
+        event_type=body.eventType,
+        event_time=body.eventTime,
+        run_id=body.run.runId,
+        job_namespace=body.job.namespace,
+        job_name=body.job.name,
+        payload=body.model_dump(mode="json"),
+    )
+    db.add(record)
 
-        for output_ds in body.outputs:
-            target_result = await db.execute(
-                select(Asset).where(Asset.fully_qualified_name == f"{output_ds.namespace}.{output_ds.name}")
-            )
-            target_asset = target_result.scalars().first()
+    sources, targets, unresolved = [], [], []
+    for datasets, found in ((body.inputs, sources), (body.outputs, targets)):
+        for dataset in datasets:
+            asset = await _resolve(db, dataset)
+            if asset:
+                found.append(asset)
+            else:
+                unresolved.append(f"{dataset.namespace}.{dataset.name}")
 
-            if source_asset and target_asset:
-                # A run emits START and COMPLETE for the same datasets; store the edge once.
-                existing = await db.execute(select(LineageEdge.id).where(
-                    LineageEdge.source_asset_id == source_asset.id,
-                    LineageEdge.target_asset_id == target_asset.id,
-                    LineageEdge.edge_type == "transform",
-                ))
-                if existing.first():
-                    continue
-                edge = LineageEdge(
-                    source_asset_id=source_asset.id,
-                    target_asset_id=target_asset.id,
-                    edge_type="transform",
-                    job_facet={
-                        "event_type": body.eventType,
-                        "job": body.job.model_dump(),
-                        "run": body.run.model_dump(),
-                    },
+    created = updated = 0
+    facet = {"event_type": body.eventType, "job": body.job.model_dump(), "run": body.run.model_dump()}
+    for source in sources:
+        for target in targets:
+            if source.id == target.id:
+                continue
+            edge = (
+                await db.execute(
+                    select(LineageEdge)
+                    .where(
+                        LineageEdge.source_asset_id == source.id,
+                        LineageEdge.target_asset_id == target.id,
+                        LineageEdge.edge_type == "transform",
+                    )
+                    .limit(1)
                 )
-                db.add(edge)
-                created_edges.append(edge)
+            ).scalar_one_or_none()
+            # A run emits START and COMPLETE for the same datasets; the edge is stored once.
+            if edge:
+                edge.job_facet = facet
+                updated += 1
+            else:
+                db.add(
+                    LineageEdge(
+                        source_asset_id=source.id, target_asset_id=target.id, edge_type="transform", job_facet=facet
+                    )
+                )
+                await db.flush()
+                created += 1
 
     await db.flush()
-    return {"created_edges": len(created_edges)}
+    return LineageIngestResponse(
+        event_id=record.id, created_edges=created, updated_edges=updated, unresolved_datasets=unresolved
+    )
 
 
 @router.get("/edges", response_model=CursorPage[LineageEdgeResponse])
@@ -162,7 +192,7 @@ async def list_edges(
     target_asset_id: uuid.UUID | None = None,
     pagination: dict = Depends(cursor_params),
     db: AsyncSession = Depends(get_session),
-    _auth=require_permission("assets", "r"),
+    _auth=require_permission("lineage", "r"),
 ):
     query = select(LineageEdge)
 
@@ -190,7 +220,7 @@ async def list_edges(
 async def delete_edge(
     edge_id: uuid.UUID,
     db: AsyncSession = Depends(get_session),
-    _auth=require_permission("sources", "d"),
+    _auth=require_permission("lineage", "d"),
 ):
     edge = await db.get(LineageEdge, edge_id)
     if not edge:

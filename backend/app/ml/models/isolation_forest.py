@@ -32,14 +32,16 @@ def engineer_features(profiling_runs: list[dict]) -> NDArray[np.float64]:
     rows = []
     for run in profiling_runs:
         total = run.get("total_rows", 1) or 1
-        rows.append([
-            run.get("null_count", 0) / total,
-            run.get("distinct_count", 0) / total,
-            run.get("mean", 0.0) or 0.0,
-            run.get("stddev", 0.0) or 0.0,
-            run.get("row_count", 0),
-            int(run.get("schema_changed", False)),
-        ])
+        rows.append(
+            [
+                run.get("null_count", 0) / total,
+                run.get("distinct_count", 0) / total,
+                run.get("mean", 0.0) or 0.0,
+                run.get("stddev", 0.0) or 0.0,
+                run.get("row_count", 0),
+                int(run.get("schema_changed", False)),
+            ]
+        )
     return np.array(rows, dtype=np.float64)
 
 
@@ -71,12 +73,8 @@ class IsolationForestDetector:
             raise ValueError("Need at least 2 samples to fit Isolation Forest")
         self._model.fit(features)
         scores = -self._model.score_samples(features)
-        self._warning_threshold = float(
-            np.percentile(scores, 100 - self.warning_percentile)
-        )
-        self._critical_threshold = float(
-            np.percentile(scores, 100 - self.critical_percentile)
-        )
+        self._warning_threshold = float(np.percentile(scores, 100 - self.warning_percentile))
+        self._critical_threshold = float(np.percentile(scores, 100 - self.critical_percentile))
         self._fitted = True
         return self
 

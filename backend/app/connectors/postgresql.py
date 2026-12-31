@@ -13,9 +13,10 @@ from .base import BaseConnector, BudgetExceededError, ConnectionConfig, QueryBud
 
 logger = logging.getLogger(__name__)
 
+SOURCE_SECRET_PREFIX = "DTS_SOURCE_"
+
 
 class PostgreSQLConnector(BaseConnector):
-
     def __init__(self, config: ConnectionConfig, raw_config: dict[str, Any]) -> None:
         super().__init__(config)
         self._raw = raw_config
@@ -27,6 +28,10 @@ class PostgreSQLConnector(BaseConnector):
         database = self._raw.get("database", "postgres")
         username = self._raw.get("username", "postgres")
         password_env = self._raw.get("password_env")
+        # Source settings are user input: only variables set aside for sources may be read,
+        # or a source pointed at a hostile host could collect any secret in the environment.
+        if password_env and not str(password_env).startswith(SOURCE_SECRET_PREFIX):
+            raise ValueError(f"password_env must name a variable starting with {SOURCE_SECRET_PREFIX}")
         password = os.environ.get(password_env) if password_env else None
         ssl = self._raw.get("ssl", False)
         dsn = f"postgresql://{username}"
@@ -67,13 +72,15 @@ class PostgreSQLConnector(BaseConnector):
         tables: dict[str, list] = {}
         for row in rows:
             tname = row["table_name"]
-            tables.setdefault(tname, []).append({
-                "column_name": row["column_name"],
-                "data_type": row["data_type"],
-                "is_nullable": row["is_nullable"] == "YES",
-                "default": row["column_default"],
-                "ordinal_position": row["ordinal_position"],
-            })
+            tables.setdefault(tname, []).append(
+                {
+                    "column_name": row["column_name"],
+                    "data_type": row["data_type"],
+                    "is_nullable": row["is_nullable"] == "YES",
+                    "default": row["column_default"],
+                    "ordinal_position": row["ordinal_position"],
+                }
+            )
         return {"schema": schema_name, "tables": tables}
 
     async def get_tables(self) -> list[str]:
@@ -99,9 +106,7 @@ class PostgreSQLConnector(BaseConnector):
             count = await conn.fetchval(f'SELECT COUNT(*) FROM "{table}"')
             return count
 
-    async def get_sample(
-        self, table: str, limit: int = 100, budget: QueryBudget | None = None
-    ) -> pd.DataFrame:
+    async def get_sample(self, table: str, limit: int = 100, budget: QueryBudget | None = None) -> pd.DataFrame:
         budget = budget or QueryBudget()
         effective_limit = min(limit, budget.max_rows)
         pool = await self._get_pool()
@@ -110,13 +115,17 @@ class PostgreSQLConnector(BaseConnector):
                 conn.fetch(f'SELECT * FROM "{table}" TABLESAMPLE SYSTEM(1) LIMIT $1', effective_limit),
                 timeout=budget.max_seconds,
             )
+            if not rows:
+                # Block sampling can select no block at all on a small table.
+                rows = await asyncio.wait_for(
+                    conn.fetch(f'SELECT * FROM "{table}" LIMIT $1', effective_limit),
+                    timeout=budget.max_seconds,
+                )
         if not rows:
             return pd.DataFrame()
         return pd.DataFrame([dict(r) for r in rows])
 
-    async def execute_query(
-        self, query: str, budget: QueryBudget | None = None
-    ) -> pd.DataFrame:
+    async def execute_query(self, query: str, budget: QueryBudget | None = None) -> pd.DataFrame:
         budget = budget or QueryBudget()
         self._enforce_read_only(query, budget)
         pool = await self._get_pool()
@@ -142,7 +151,8 @@ class PostgreSQLConnector(BaseConnector):
                 WHERE table_schema = $1 AND table_name = $2
                 ORDER BY ordinal_position
                 """,
-                schema_name, table,
+                schema_name,
+                table,
             )
             total_rows = await conn.fetchval(f'SELECT COUNT(*) FROM "{table}"')
 
@@ -152,12 +162,8 @@ class PostgreSQLConnector(BaseConnector):
                 dtype = col["data_type"]
                 col_metrics: dict[str, Any] = {
                     "data_type": dtype,
-                    "null_count": await conn.fetchval(
-                        f'SELECT COUNT(*) FROM "{table}" WHERE "{cname}" IS NULL'
-                    ),
-                    "distinct_count": await conn.fetchval(
-                        f'SELECT COUNT(DISTINCT "{cname}") FROM "{table}"'
-                    ),
+                    "null_count": await conn.fetchval(f'SELECT COUNT(*) FROM "{table}" WHERE "{cname}" IS NULL'),
+                    "distinct_count": await conn.fetchval(f'SELECT COUNT(DISTINCT "{cname}") FROM "{table}"'),
                 }
                 if dtype in ("integer", "bigint", "smallint", "numeric", "real", "double precision"):
                     stats = await conn.fetchrow(
@@ -166,12 +172,14 @@ class PostgreSQLConnector(BaseConnector):
                         f'FROM "{table}"'
                     )
                     if stats:
-                        col_metrics.update({
-                            "mean": stats["mean"],
-                            "stddev": stats["stddev"],
-                            "min": stats["min_val"],
-                            "max": stats["max_val"],
-                        })
+                        col_metrics.update(
+                            {
+                                "mean": stats["mean"],
+                                "stddev": stats["stddev"],
+                                "min": stats["min_val"],
+                                "max": stats["max_val"],
+                            }
+                        )
                 metrics["columns"][cname] = col_metrics
         return metrics
 

@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import BigInteger, Boolean, DateTime, Float, ForeignKey, Integer, String, func
+from sqlalchemy import BigInteger, Boolean, DateTime, Float, ForeignKey, Integer, SmallInteger, String, func
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -23,17 +23,22 @@ class Asset(Base, UUIDPrimaryKey):
     owner_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("user.id"), nullable=True)
     freshness_status: Mapped[str] = mapped_column(String(20), server_default="unknown")
     quality_score: Mapped[float | None] = mapped_column(Float, nullable=True)
+    criticality: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default="2", default=2)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
 
     source = relationship("Source", back_populates="assets")
-    columns = relationship("Column", back_populates="asset", lazy="selectin")
+    columns = relationship("Column", back_populates="asset", lazy="selectin", passive_deletes="all")
 
 
 class Column(Base, UUIDPrimaryKey):
     __tablename__ = "column"
 
-    asset_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("asset.id", ondelete="CASCADE"), nullable=False)
+    asset_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("asset.id", ondelete="CASCADE"), nullable=False
+    )
     name: Mapped[str] = mapped_column(String(500), nullable=False)
     data_type: Mapped[str] = mapped_column(String(100), nullable=False)
     ordinal_position: Mapped[int] = mapped_column(Integer, nullable=False)
@@ -43,7 +48,9 @@ class Column(Base, UUIDPrimaryKey):
     sensitivity_label: Mapped[str | None] = mapped_column(String(100), nullable=True)
     tags: Mapped[list[str]] = mapped_column(ARRAY(String), nullable=False, server_default="{}")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
 
     asset = relationship("Asset", back_populates="columns")
 
@@ -51,7 +58,9 @@ class Column(Base, UUIDPrimaryKey):
 class SchemaSnapshot(Base, UUIDPrimaryKey):
     __tablename__ = "schema_snapshot"
 
-    asset_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("asset.id", ondelete="CASCADE"), nullable=False)
+    asset_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("asset.id", ondelete="CASCADE"), nullable=False
+    )
     scan_job_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("scan_job.id"), nullable=False)
     schema_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     columns_json: Mapped[dict] = mapped_column(JSONB, nullable=False)

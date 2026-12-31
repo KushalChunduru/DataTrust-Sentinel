@@ -1,6 +1,29 @@
 from fastapi import APIRouter
 
-from app.api import alerts, anomalies, assets, audit, classification, contracts, domains, health, incidents, lineage, monitors, profiling, reports, rules, scheduler, sources, trust_scores, upload, users, webhooks, ws
+from app.api import (
+    alerts,
+    anomalies,
+    assets,
+    audit,
+    classification,
+    contracts,
+    domains,
+    health,
+    incidents,
+    jobs,
+    lineage,
+    monitors,
+    profiling,
+    reports,
+    rules,
+    scheduler,
+    sources,
+    trust_scores,
+    upload,
+    users,
+    webhooks,
+    ws,
+)
 
 api_router = APIRouter(prefix="/api/v1")
 
@@ -18,10 +41,12 @@ api_router.include_router(monitors.router, prefix="/monitors", tags=["Monitors"]
 api_router.include_router(scheduler.router, prefix="/scheduler", tags=["Scheduler"])
 api_router.include_router(upload.router, prefix="/upload", tags=["Upload"])
 api_router.include_router(contracts.router, prefix="/contracts", tags=["Contracts"])
-api_router.include_router(users.router, prefix="/users", tags=["Users"])
+api_router.include_router(users.router, prefix="/users", tags=["Auth"])
 api_router.include_router(classification.router, prefix="/classification", tags=["Classification"])
 api_router.include_router(lineage.router, prefix="/lineage", tags=["Lineage"])
 api_router.include_router(audit.router, prefix="/audit", tags=["Audit"])
 api_router.include_router(domains.router, prefix="/domains", tags=["Domains"])
 api_router.include_router(webhooks.router, prefix="/webhooks", tags=["Webhooks"])
+api_router.include_router(jobs.router, prefix="/jobs", tags=["Jobs"])
+api_router.include_router(anomalies.ml_router, prefix="/ml", tags=["Anomalies"])
 api_router.include_router(ws.router, tags=["WebSocket"])

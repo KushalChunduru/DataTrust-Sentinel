@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 
 import numpy as np
@@ -14,7 +14,7 @@ from scipy import stats
 logger = logging.getLogger(__name__)
 
 
-class DriftSeverity(str, Enum):
+class DriftSeverity(StrEnum):
     NONE = "none"
     MODERATE = "moderate"
     SIGNIFICANT = "significant"
@@ -83,14 +83,18 @@ def compute_psi(reference: NDArray, current: NDArray, bins: int = 10) -> DriftRe
     else:
         severity = DriftSeverity.NONE
 
-    return DriftResult(test_name="psi", statistic=round(psi, 6), p_value=None, severity=severity, details={"bins": bins})
+    return DriftResult(
+        test_name="psi", statistic=round(psi, 6), p_value=None, severity=severity, details={"bins": bins}
+    )
 
 
 def compute_ks(reference: NDArray, current: NDArray) -> DriftResult:
     """Kolmogorov-Smirnov two-sample test."""
     stat, p_value = stats.ks_2samp(reference, current)
     severity = DriftSeverity.SIGNIFICANT if p_value < 0.01 else DriftSeverity.NONE
-    return DriftResult(test_name="ks", statistic=round(float(stat), 6), p_value=round(float(p_value), 6), severity=severity)
+    return DriftResult(
+        test_name="ks", statistic=round(float(stat), 6), p_value=round(float(p_value), 6), severity=severity
+    )
 
 
 def compute_jsd(reference: NDArray, current: NDArray, bins: int = 10) -> DriftResult:
@@ -105,7 +109,9 @@ def compute_jsd(reference: NDArray, current: NDArray, bins: int = 10) -> DriftRe
     cur_prob = (cur_counts + 1e-10) / cur_counts.sum()
 
     m = 0.5 * (ref_prob + cur_prob)
-    jsd_value = 0.5 * float(np.sum(ref_prob * np.log(ref_prob / m))) + 0.5 * float(np.sum(cur_prob * np.log(cur_prob / m)))
+    jsd_value = 0.5 * float(np.sum(ref_prob * np.log(ref_prob / m))) + 0.5 * float(
+        np.sum(cur_prob * np.log(cur_prob / m))
+    )
     sqrt_jsd = float(np.sqrt(max(jsd_value, 0.0)))
 
     if sqrt_jsd > 0.3:
@@ -125,11 +131,23 @@ def compute_chi2(reference_counts: NDArray, current_counts: NDArray) -> DriftRes
     contingency = contingency[:, ~zero_cols]
 
     if contingency.shape[1] < 2:
-        return DriftResult(test_name="chi2", statistic=0.0, p_value=1.0, severity=DriftSeverity.NONE, details={"note": "insufficient categories"})
+        return DriftResult(
+            test_name="chi2",
+            statistic=0.0,
+            p_value=1.0,
+            severity=DriftSeverity.NONE,
+            details={"note": "insufficient categories"},
+        )
 
     stat, p_value, dof, _ = stats.chi2_contingency(contingency)
     severity = DriftSeverity.SIGNIFICANT if p_value < 0.01 else DriftSeverity.NONE
-    return DriftResult(test_name="chi2", statistic=round(float(stat), 6), p_value=round(float(p_value), 6), severity=severity, details={"dof": int(dof)})
+    return DriftResult(
+        test_name="chi2",
+        statistic=round(float(stat), 6),
+        p_value=round(float(p_value), 6),
+        severity=severity,
+        details={"dof": int(dof)},
+    )
 
 
 def detect_numeric_drift(
@@ -172,7 +190,7 @@ def detect_drift_from_profiles(
 ) -> AssetDriftReport:
     """Compare two profiling run results and detect drift per column.
 
-    Numeric columns are compared on the value samples kept by the profiler,
+    Numeric columns are compared on the quantiles kept by the profiler,
     other columns on their category counts.
     """
     ref_cols = {c["column_name"]: c for c in reference_profile.get("columns", [])}
@@ -184,19 +202,23 @@ def detect_drift_from_profiles(
         if ref_col is None:
             continue
 
-        if ref_col.get("sample") and cur_col.get("sample"):
-            reports.append(detect_numeric_drift(
-                np.asarray(ref_col["sample"], dtype=np.float64),
-                np.asarray(cur_col["sample"], dtype=np.float64),
-                col_name,
-            ))
+        ref_values = ref_col.get("quantiles") or ref_col.get("sample")
+        cur_values = cur_col.get("quantiles") or cur_col.get("sample")
+        if ref_values and cur_values:
+            reports.append(
+                detect_numeric_drift(
+                    np.asarray(ref_values, dtype=np.float64),
+                    np.asarray(cur_values, dtype=np.float64),
+                    col_name,
+                )
+            )
         elif ref_col.get("top_values") and cur_col.get("top_values"):
             if _is_identifier(ref_col) or _is_identifier(cur_col):
                 continue
             keys = sorted(set(ref_col["top_values"]) | set(cur_col["top_values"]))
-            reports.append(detect_categorical_drift(
-                _category_counts(ref_col, keys), _category_counts(cur_col, keys), col_name
-            ))
+            reports.append(
+                detect_categorical_drift(_category_counts(ref_col, keys), _category_counts(cur_col, keys), col_name)
+            )
 
     return AssetDriftReport(columns=reports)
 
@@ -221,13 +243,15 @@ def drift_to_metrics(report: AssetDriftReport) -> list[dict[str, Any]]:
     metrics = []
     for col_report in report.columns:
         for result in col_report.results:
-            metrics.append({
-                "metric_name": f"drift_{result.test_name}",
-                "column_name": col_report.column_name,
-                "value": result.statistic,
-                "severity": result.severity.value,
-                "p_value": result.p_value,
-            })
+            metrics.append(
+                {
+                    "metric_name": f"drift_{result.test_name}",
+                    "column_name": col_report.column_name,
+                    "value": result.statistic,
+                    "severity": result.severity.value,
+                    "p_value": result.p_value,
+                }
+            )
     return metrics
 
 
@@ -240,8 +264,7 @@ def drift_report_to_dict(report: AssetDriftReport) -> dict[str, Any]:
                 "column": col.column_name,
                 "severity": col.overall_severity.value,
                 "tests": [
-                    {"test": r.test_name, "statistic": r.statistic, "p_value": r.p_value,
-                     "severity": r.severity.value}
+                    {"test": r.test_name, "statistic": r.statistic, "p_value": r.p_value, "severity": r.severity.value}
                     for r in col.results
                 ],
             }

@@ -19,17 +19,21 @@ class Source(Base, UUIDPrimaryKey):
     status: Mapped[str] = mapped_column(String(20), nullable=False, server_default="active")
     last_scan_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
 
     organization = relationship("Organization", back_populates="sources")
     credential_ref = relationship("SourceCredentialRef", back_populates="source", uselist=False)
-    assets = relationship("Asset", back_populates="source", lazy="selectin")
+    assets = relationship("Asset", back_populates="source", lazy="selectin", passive_deletes="all")
 
 
 class SourceCredentialRef(Base, UUIDPrimaryKey):
     __tablename__ = "source_credential_ref"
 
-    source_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("source.id", ondelete="CASCADE"), nullable=False, unique=True)
+    source_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("source.id", ondelete="CASCADE"), nullable=False, unique=True
+    )
     secret_backend: Mapped[str] = mapped_column(String(50), nullable=False)
     secret_path: Mapped[str] = mapped_column(String, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)

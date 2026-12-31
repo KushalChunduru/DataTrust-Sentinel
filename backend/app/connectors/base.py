@@ -30,9 +30,7 @@ class BudgetExceededError(Exception):
         self.limit_name = limit_name
         self.limit_value = limit_value
         self.actual_value = actual_value
-        super().__init__(
-            f"Budget exceeded: {limit_name} limit={limit_value}, actual={actual_value}"
-        )
+        super().__init__(f"Budget exceeded: {limit_name} limit={limit_value}, actual={actual_value}")
 
 
 class BaseConnector(ABC):
@@ -74,16 +72,12 @@ class BaseConnector(ABC):
         ...
 
     @abstractmethod
-    async def get_sample(
-        self, table: str, limit: int = 100, budget: QueryBudget | None = None
-    ) -> pd.DataFrame:
+    async def get_sample(self, table: str, limit: int = 100, budget: QueryBudget | None = None) -> pd.DataFrame:
         """Return a sample of rows from the table."""
         ...
 
     @abstractmethod
-    async def execute_query(
-        self, query: str, budget: QueryBudget | None = None
-    ) -> pd.DataFrame:
+    async def execute_query(self, query: str, budget: QueryBudget | None = None) -> pd.DataFrame:
         """Execute a read-only query against the source."""
         ...
 
@@ -96,7 +90,7 @@ class BaseConnector(ABC):
         """
         ...
 
-    async def close(self) -> None:
+    async def close(self) -> None:  # noqa: B027 - optional hook, not abstract
         """Clean up connections. Override if needed."""
         pass
 
@@ -107,6 +101,4 @@ class BaseConnector(ABC):
         write_keywords = ("INSERT", "UPDATE", "DELETE", "DROP", "ALTER", "CREATE", "TRUNCATE")
         for kw in write_keywords:
             if normalized.startswith(kw):
-                raise PermissionError(
-                    f"Query blocked: {kw} not allowed in read-only mode"
-                )
+                raise PermissionError(f"Query blocked: {kw} not allowed in read-only mode")

@@ -6,15 +6,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import cursor_params, get_session
 from app.auth import require_permission
-from app.ml.feedback import get_model_performance
+from app.ml.feedback import get_model_performance, record_feedback
 from app.models.anomaly import Anomaly
 from app.schemas.anomaly import AnomalyAcknowledge, AnomalyResponse
 from app.schemas.common import CursorPage
 
 router = APIRouter()
+ml_router = APIRouter()  # also served at /api/v1/ml
 
 
 @router.get("/ml/performance")
+@ml_router.get("/performance")
 async def ml_performance(
     asset_id: uuid.UUID | None = Query(None),
     _auth=require_permission("anomalies", "r"),
@@ -66,7 +68,9 @@ async def list_anomalies(
 
 
 @router.get("/{anomaly_id}", response_model=AnomalyResponse)
-async def get_anomaly(anomaly_id: uuid.UUID, user=require_permission("anomalies", "r"), db: AsyncSession = Depends(get_session)):
+async def get_anomaly(
+    anomaly_id: uuid.UUID, user=require_permission("anomalies", "r"), db: AsyncSession = Depends(get_session)
+):
     anomaly = await db.get(Anomaly, anomaly_id)
     if not anomaly:
         raise HTTPException(status_code=404, detail="Anomaly not found")
@@ -85,6 +89,8 @@ async def acknowledge_anomaly(
         raise HTTPException(status_code=404, detail="Anomaly not found")
 
     anomaly.status = body.status
+    if body.label:
+        await record_feedback(db, anomaly, body.label, _auth.id, body.comment)
     await db.flush()
     await db.refresh(anomaly)
     return AnomalyResponse.model_validate(anomaly)

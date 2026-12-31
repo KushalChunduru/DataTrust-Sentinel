@@ -19,15 +19,19 @@ class Webhook(Base, UUIDPrimaryKey):
     event_types: Mapped[list[str]] = mapped_column(ARRAY(String(50)), nullable=False)
     enabled: Mapped[bool] = mapped_column(default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
 
-    deliveries = relationship("WebhookDelivery", back_populates="webhook", lazy="selectin")
+    deliveries = relationship("WebhookDelivery", back_populates="webhook", lazy="selectin", passive_deletes="all")
 
 
 class WebhookDelivery(Base, UUIDPrimaryKey):
     __tablename__ = "webhook_delivery"
 
-    webhook_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("webhook.id", ondelete="CASCADE"), nullable=False)
+    webhook_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("webhook.id", ondelete="CASCADE"), nullable=False
+    )
     event_type: Mapped[str] = mapped_column(String(50), nullable=False)
     status_code: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
     success: Mapped[bool] = mapped_column(default=False)

@@ -57,7 +57,10 @@ def _column_type(col: dict[str, Any]) -> str:
 
 
 def compute_schema_hash(columns: list[dict[str, Any]]) -> str:
-    parts = [f"{_column_name(c)}:{_column_type(c)}" for c in sorted(columns, key=_column_name)]
+    parts = [
+        f"{_column_name(c)}:{_column_type(c)}" + (f":{c['is_nullable']}" if "is_nullable" in c else "")
+        for c in sorted(columns, key=_column_name)
+    ]
     payload = "|".join(parts)
     return hashlib.sha256(payload.encode()).hexdigest()
 
@@ -114,41 +117,64 @@ def detect_schema_changes(
             unmatched_added.discard(best_match)
 
     for old_name, new_name in renames.items():
-        changes.append(SchemaChange(
-            change_type="rename",
-            column_name=new_name,
-            previous_value=old_name,
-            current_value=new_name,
-            severity=ChangeSeverity.BREAKING,  # queries using the old name stop working
-        ))
+        changes.append(
+            SchemaChange(
+                change_type="rename",
+                column_name=new_name,
+                previous_value=old_name,
+                current_value=new_name,
+                severity=ChangeSeverity.BREAKING,  # queries using the old name stop working
+            )
+        )
 
     for col_name in removed - set(renames):
-        changes.append(SchemaChange(
-            change_type="removal",
-            column_name=col_name,
-            previous_value=prev_map[col_name],
-            severity=ChangeSeverity.BREAKING,
-        ))
+        changes.append(
+            SchemaChange(
+                change_type="removal",
+                column_name=col_name,
+                previous_value=prev_map[col_name],
+                severity=ChangeSeverity.BREAKING,
+            )
+        )
 
     for col_name in unmatched_added:
-        changes.append(SchemaChange(
-            change_type="addition",
-            column_name=col_name,
-            current_value=curr_map[col_name],
-            severity=ChangeSeverity.NON_BREAKING,
-        ))
+        changes.append(
+            SchemaChange(
+                change_type="addition",
+                column_name=col_name,
+                current_value=curr_map[col_name],
+                severity=ChangeSeverity.NON_BREAKING,
+            )
+        )
 
     for col_name in common:
         if "unknown" in (prev_map[col_name], curr_map[col_name]):
             continue  # an all-null column carries no type information
         if prev_map[col_name] != curr_map[col_name]:
-            changes.append(SchemaChange(
-                change_type="type_change",
-                column_name=col_name,
-                previous_value=prev_map[col_name],
-                current_value=curr_map[col_name],
-                severity=ChangeSeverity.BREAKING,
-            ))
+            changes.append(
+                SchemaChange(
+                    change_type="type_change",
+                    column_name=col_name,
+                    previous_value=prev_map[col_name],
+                    current_value=curr_map[col_name],
+                    severity=ChangeSeverity.BREAKING,
+                )
+            )
+
+    # Declared nullability, where the source reports it (not inferred from the data).
+    declared = {_column_name(c): c["is_nullable"] for c in previous_columns if "is_nullable" in c}
+    for col in current_columns:
+        name = _column_name(col)
+        if name in declared and "is_nullable" in col and declared[name] != col["is_nullable"]:
+            changes.append(
+                SchemaChange(
+                    change_type="nullability_change",
+                    column_name=name,
+                    previous_value="nullable" if declared[name] else "not null",
+                    current_value="nullable" if col["is_nullable"] else "not null",
+                    severity=ChangeSeverity.NON_BREAKING if col["is_nullable"] else ChangeSeverity.BREAKING,
+                )
+            )
 
     if previous_hash is None:
         previous_hash = compute_schema_hash(previous_columns)
@@ -168,41 +194,47 @@ async def record_schema_changes(
     Returns the ids of the downstream assets that were flagged.
     """
     for change in report.changes:
-        db.add(SchemaChangeEvent(
-            asset_id=asset.id,
-            change_type=change.change_type,
-            column_name=change.column_name,
-            previous_value=change.previous_value,
-            current_value=change.current_value,
-            severity=change.severity,
-            schema_hash=report.schema_hash,
-        ))
+        db.add(
+            SchemaChangeEvent(
+                asset_id=asset.id,
+                change_type=change.change_type,
+                column_name=change.column_name,
+                previous_value=change.previous_value,
+                current_value=change.current_value,
+                severity=change.severity,
+                schema_hash=report.schema_hash,
+            )
+        )
 
     if not report.breaking_count:
         return []
 
     columns = ", ".join(sorted(c.column_name for c in report.changes if c.severity == ChangeSeverity.BREAKING))
-    db.add(Anomaly(
-        org_id=org_id,
-        asset_id=asset.id,
-        metric_name="schema_change",
-        severity="high",
-        status="open",
-        actual_value=float(report.breaking_count),
-        description=f"Breaking schema change in {asset.name}: {columns}",
-    ))
+    db.add(
+        Anomaly(
+            org_id=org_id,
+            asset_id=asset.id,
+            metric_name="schema_change",
+            severity="high",
+            status="open",
+            actual_value=float(report.breaking_count),
+            description=f"Breaking schema change in {asset.name}: {columns}",
+        )
+    )
 
     downstream = await downstream_assets(db, asset.id)
     for asset_id in downstream:
-        db.add(Anomaly(
-            org_id=org_id,
-            asset_id=asset_id,
-            metric_name="upstream_schema_change",
-            severity="medium",
-            status="open",
-            actual_value=float(report.breaking_count),
-            description=f"Upstream asset {asset.name} has a breaking schema change: {columns}",
-        ))
+        db.add(
+            Anomaly(
+                org_id=org_id,
+                asset_id=asset_id,
+                metric_name="upstream_schema_change",
+                severity="medium",
+                status="open",
+                actual_value=float(report.breaking_count),
+                description=f"Upstream asset {asset.name} has a breaking schema change: {columns}",
+            )
+        )
     return downstream
 
 
@@ -212,9 +244,7 @@ async def downstream_assets(db: AsyncSession, asset_id: uuid.UUID) -> list[uuid.
     frontier = [asset_id]
     found: list[uuid.UUID] = []
     while frontier:
-        result = await db.execute(
-            select(LineageEdge.target_asset_id).where(LineageEdge.source_asset_id.in_(frontier))
-        )
+        result = await db.execute(select(LineageEdge.target_asset_id).where(LineageEdge.source_asset_id.in_(frontier)))
         frontier = []
         for target in result.scalars().all():
             if target not in seen:

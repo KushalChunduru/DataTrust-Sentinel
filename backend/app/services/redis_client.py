@@ -15,14 +15,15 @@ _pool: aioredis.Redis | None = None
 
 async def init_redis() -> aioredis.Redis:
     global _pool
-    _pool = aioredis.from_url(
+    client = aioredis.from_url(
         settings.REDIS_URL,
         encoding="utf-8",
         decode_responses=True,
         max_connections=20,
     )
-    await _pool.ping()
-    logger.info("Redis connected: %s", settings.REDIS_URL)
+    await client.ping()  # only a reachable server becomes the shared pool
+    _pool = client
+    logger.info("Redis connected")
     return _pool
 
 

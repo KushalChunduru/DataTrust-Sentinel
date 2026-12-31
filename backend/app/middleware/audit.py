@@ -6,9 +6,9 @@ import logging
 import re
 import time
 import uuid
+from datetime import UTC, datetime
 
-from sqlalchemy import select
-
+from sqlalchemy import func, select
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.requests import Request
 from starlette.responses import Response
@@ -20,7 +20,9 @@ logger = logging.getLogger(__name__)
 
 MUTATING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 
-RESOURCE_PATTERN = re.compile(r"/api/v1/([\w-]+)(?:/([0-9a-f-]{36}))?")
+RESOURCE_PATTERN = re.compile(r"/api/v1/([\w-]+)")
+UUID_PATTERN = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
+CHAIN_LOCK = 0x4454534155  # serialises writers so the hash chain cannot fork
 
 
 def _client_ip(request: Request) -> str | None:
@@ -52,32 +54,37 @@ class AuditLogMiddleware(BaseHTTPMiddleware):
 
         match = RESOURCE_PATTERN.search(request.url.path)
         resource_type = match.group(1) if match else "unknown"
-        resource_id_str = match.group(2) if match and match.group(2) else None
-
-        try:
-            resource_id = uuid.UUID(resource_id_str) if resource_id_str else uuid.UUID(int=0)
-        except ValueError:
-            resource_id = uuid.UUID(int=0)
+        ids = UUID_PATTERN.findall(request.url.path)
+        resource_id = uuid.UUID(ids[0]) if ids else uuid.UUID(int=0)
 
         request_id = getattr(request.state, "request_id", str(uuid.uuid4()))
 
         try:
             async with async_session_factory() as session:
+                await session.execute(select(func.pg_advisory_xact_lock(CHAIN_LOCK)))
                 last_event = await session.execute(
                     select(AuditEvent.row_hash).order_by(AuditEvent.timestamp.desc()).limit(1)
                 )
                 prev_hash = last_event.scalar_one_or_none() or "genesis"
 
-                row_data = f"{actor_id}:{request.method}:{request.url.path}:{body_hash}:{response.status_code}:{prev_hash}"
+                row_data = (
+                    f"{actor_id}:{request.method}:{request.url.path}:{body_hash}:{response.status_code}:{prev_hash}"
+                )
                 row_hash = hashlib.sha256(row_data.encode()).hexdigest()
 
                 event = AuditEvent(
+                    timestamp=datetime.now(UTC),  # taken under the lock, so it follows chain order
                     org_id=uuid.UUID(org_id),
                     actor_id=uuid.UUID(actor_id),
                     action=f"{request.method} {request.url.path}"[:100],
                     resource_type=resource_type,
                     resource_id=resource_id,
-                    changes={"body_hash": body_hash, "correlation_id": request_id, "duration_ms": duration_ms, "status": response.status_code},
+                    changes={
+                        "body_hash": body_hash,
+                        "correlation_id": request_id,
+                        "duration_ms": duration_ms,
+                        "status": response.status_code,
+                    },
                     ip_address=_client_ip(request),
                     user_agent=request.headers.get("user-agent"),
                     prev_hash=prev_hash,

@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, computed_field
 
 from app.schemas.common import ORMBase, RequestModel
 
@@ -13,6 +13,7 @@ class LineageNode(BaseModel):
     fully_qualified_name: str
     asset_type: str
     quality_score: float | None = None
+    trust_score: float | None = None  # 0-100
     domain: str | None = None
 
 
@@ -23,6 +24,21 @@ class LineageEdgeResponse(ORMBase):
     edge_type: str
     job_facet: dict | None = None
     created_at: datetime
+
+    def _job(self) -> dict:
+        return (self.job_facet or {}).get("job") or {}
+
+    @computed_field
+    def job_name(self) -> str | None:
+        return self._job().get("name")
+
+    @computed_field
+    def job_namespace(self) -> str | None:
+        return self._job().get("namespace")
+
+    @computed_field
+    def facets(self) -> dict | None:
+        return self._job().get("facets")
 
 
 class LineageGraph(BaseModel):
@@ -38,29 +54,36 @@ class ImpactNode(BaseModel):
 
 
 class OpenLineageDataset(RequestModel):
-    namespace: str
-    name: str
+    namespace: str = Field(max_length=500)
+    name: str = Field(max_length=500)
     facets: dict[str, Any] | None = None
 
 
 class OpenLineageJob(RequestModel):
-    namespace: str
-    name: str
+    namespace: str = Field(max_length=500)
+    name: str = Field(max_length=500)
     facets: dict[str, Any] | None = None
 
 
 class OpenLineageRun(RequestModel):
-    runId: str
+    runId: str = Field(max_length=255)
     facets: dict[str, Any] | None = None
 
 
 class OpenLineageEvent(RequestModel):
-    eventType: str
+    eventType: str = Field(pattern="^(START|RUNNING|COMPLETE|ABORT|FAIL|OTHER)$")
     eventTime: datetime
     run: OpenLineageRun
     job: OpenLineageJob
-    inputs: list[OpenLineageDataset] = []
-    outputs: list[OpenLineageDataset] = []
+    inputs: list[OpenLineageDataset] = Field(default_factory=list, max_length=200)
+    outputs: list[OpenLineageDataset] = Field(default_factory=list, max_length=200)
+
+
+class LineageIngestResponse(BaseModel):
+    event_id: uuid.UUID
+    created_edges: int
+    updated_edges: int
+    unresolved_datasets: list[str]
 
 
 class LineageEdgeCreate(RequestModel):

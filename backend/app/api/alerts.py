@@ -1,7 +1,7 @@
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import cursor_params, get_session
@@ -11,6 +11,10 @@ from app.schemas.alert import AlertChannelCreate, AlertChannelResponse, AlertCha
 from app.schemas.common import CursorPage
 
 router = APIRouter()
+
+
+def _with_filter(configuration: dict, severity_filter: list[str] | None) -> dict:
+    return configuration if severity_filter is None else {**configuration, "severity_filter": severity_filter}
 
 
 @router.get("/channels", response_model=CursorPage[AlertChannelResponse])
@@ -36,12 +40,14 @@ async def list_alert_channels(
 
 
 @router.post("/channels", response_model=AlertChannelResponse, status_code=201)
-async def create_alert_channel(body: AlertChannelCreate, _auth=require_permission("alert_channels", "c"), db: AsyncSession = Depends(get_session)):
+async def create_alert_channel(
+    body: AlertChannelCreate, _auth=require_permission("alert_channels", "c"), db: AsyncSession = Depends(get_session)
+):
     channel = AlertChannel(
         org_id=_auth.org_id,
         name=body.name,
         channel_type=body.channel_type,
-        configuration=body.configuration,
+        configuration=_with_filter(body.configuration, body.severity_filter),
     )
     db.add(channel)
     await db.flush()
@@ -50,7 +56,9 @@ async def create_alert_channel(body: AlertChannelCreate, _auth=require_permissio
 
 
 @router.get("/channels/{channel_id}", response_model=AlertChannelResponse)
-async def get_alert_channel(channel_id: uuid.UUID, user=require_permission("alert_channels", "r"), db: AsyncSession = Depends(get_session)):
+async def get_alert_channel(
+    channel_id: uuid.UUID, user=require_permission("alert_channels", "r"), db: AsyncSession = Depends(get_session)
+):
     channel = await db.get(AlertChannel, channel_id)
     if not channel:
         raise HTTPException(status_code=404, detail="Alert channel not found")
@@ -68,7 +76,17 @@ async def update_alert_channel(
     if not channel:
         raise HTTPException(status_code=404, detail="Alert channel not found")
 
-    for field, value in body.model_dump(exclude_unset=True).items():
+    changes = body.model_dump(exclude_unset=True)
+    severity_filter = changes.pop("severity_filter", None)
+    if "configuration" in changes or severity_filter is not None:
+        current = channel.configuration or {}
+        incoming = changes.get("configuration")
+        if incoming is None:
+            incoming = current
+        # Secrets are returned masked; sending the mask back keeps the stored value.
+        incoming = {k: current.get(k) if v == "***" else v for k, v in incoming.items()}
+        changes["configuration"] = _with_filter(incoming, severity_filter)
+    for field, value in changes.items():
         setattr(channel, field, value)
 
     await db.flush()
@@ -77,10 +95,14 @@ async def update_alert_channel(
 
 
 @router.delete("/channels/{channel_id}", status_code=204)
-async def delete_alert_channel(channel_id: uuid.UUID, _auth=require_permission("alert_channels", "d"), db: AsyncSession = Depends(get_session)):
+async def delete_alert_channel(
+    channel_id: uuid.UUID, _auth=require_permission("alert_channels", "d"), db: AsyncSession = Depends(get_session)
+):
     channel = await db.get(AlertChannel, channel_id)
     if not channel:
         raise HTTPException(status_code=404, detail="Alert channel not found")
+    # The delivery log belongs to the channel and goes with it.
+    await db.execute(delete(AlertDelivery).where(AlertDelivery.channel_id == channel.id))
     await db.delete(channel)
 
 
@@ -91,6 +113,9 @@ async def test_alert_channel(
     _auth=require_permission("alert_channels", "u"),
 ):
     from app.services.alert_dispatcher import send_test_notification
+
+    if await db.get(AlertChannel, channel_id) is None:
+        raise HTTPException(status_code=404, detail="Alert channel not found")
     result = await send_test_notification(db, str(channel_id))
     if not result["success"]:
         raise HTTPException(status_code=502, detail=result.get("error", "Test notification failed"))

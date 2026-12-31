@@ -23,15 +23,19 @@ class Rule(Base, UUIDPrimaryKey):
     current_version: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="true")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
 
-    versions = relationship("RuleVersion", back_populates="rule", lazy="selectin")
+    versions = relationship("RuleVersion", back_populates="rule", lazy="selectin", passive_deletes="all")
 
 
 class RuleVersion(Base, UUIDPrimaryKey):
     __tablename__ = "rule_version"
 
-    rule_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("rule.id", ondelete="CASCADE"), nullable=False)
+    rule_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("rule.id", ondelete="CASCADE"), nullable=False
+    )
     version: Mapped[int] = mapped_column(Integer, nullable=False)
     parameters: Mapped[dict] = mapped_column(JSONB, nullable=False)
     severity: Mapped[str] = mapped_column(String(10), nullable=False)

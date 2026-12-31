@@ -6,7 +6,7 @@ import logging
 import os
 import re
 from dataclasses import dataclass
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -21,7 +21,7 @@ PII_PATTERNS = [
 ]
 
 
-class LLMProvider(str, Enum):
+class LLMProvider(StrEnum):
     OPENAI = "openai"
     ANTHROPIC = "anthropic"
     OLLAMA = "ollama"
@@ -59,7 +59,7 @@ def _build_prompt(
     parts = [
         "You are a data quality expert analyzing anomalies in a data pipeline.",
         "",
-        f"## Anomaly Details",
+        "## Anomaly Details",
         _strip_pii(str(anomaly_details)),
     ]
     if lineage_context:
@@ -67,26 +67,31 @@ def _build_prompt(
     if schema_diffs:
         parts.extend(["", "## Recent Schema Changes", _strip_pii(str(schema_diffs))])
     if recent_events:
-        parts.extend([
-            "", "## Recent Events",
-            _strip_pii("\n".join(f"- {e}" for e in recent_events)),
-        ])
-    parts.extend([
-        "",
-        "## Task",
-        "1. Explain the most likely root cause in plain English.",
-        "2. List ranked hypotheses with confidence (high/medium/low) and evidence.",
-        "3. Suggest specific investigation steps.",
-        "",
-        "Format your response as:",
-        "SUMMARY: <one paragraph>",
-        "HYPOTHESES:",
-        "- [HIGH] <description> | Evidence: <evidence>",
-        "- [MEDIUM] <description> | Evidence: <evidence>",
-        "ACTIONS:",
-        "- <action 1>",
-        "- <action 2>",
-    ])
+        parts.extend(
+            [
+                "",
+                "## Recent Events",
+                _strip_pii("\n".join(f"- {e}" for e in recent_events)),
+            ]
+        )
+    parts.extend(
+        [
+            "",
+            "## Task",
+            "1. Explain the most likely root cause in plain English.",
+            "2. List ranked hypotheses with confidence (high/medium/low) and evidence.",
+            "3. Suggest specific investigation steps.",
+            "",
+            "Format your response as:",
+            "SUMMARY: <one paragraph>",
+            "HYPOTHESES:",
+            "- [HIGH] <description> | Evidence: <evidence>",
+            "- [MEDIUM] <description> | Evidence: <evidence>",
+            "ACTIONS:",
+            "- <action 1>",
+            "- <action 2>",
+        ]
+    )
     return "\n".join(parts)
 
 
@@ -99,7 +104,7 @@ def _parse_response(text: str) -> Explanation:
     for line in text.split("\n"):
         line = line.strip()
         if line.startswith("SUMMARY:"):
-            summary = line[len("SUMMARY:"):].strip()
+            summary = line[len("SUMMARY:") :].strip()
             section = "summary"
         elif line == "HYPOTHESES:":
             section = "hypotheses"
@@ -112,17 +117,21 @@ def _parse_response(text: str) -> Explanation:
             if conf_match:
                 conf_str = conf_match.group(1)
                 conf_map = {"HIGH": 0.9, "MEDIUM": 0.6, "LOW": 0.3}
-                hypotheses.append(Hypothesis(
-                    description=conf_match.group(2).strip(),
-                    confidence=conf_map.get(conf_str, 0.5),
-                    evidence=[conf_match.group(3).strip()] if conf_match.group(3) else [],
-                ))
+                hypotheses.append(
+                    Hypothesis(
+                        description=conf_match.group(2).strip(),
+                        confidence=conf_map.get(conf_str, 0.5),
+                        evidence=[conf_match.group(3).strip()] if conf_match.group(3) else [],
+                    )
+                )
             else:
-                hypotheses.append(Hypothesis(
-                    description=line[2:].strip(),
-                    confidence=0.5,
-                    evidence=[],
-                ))
+                hypotheses.append(
+                    Hypothesis(
+                        description=line[2:].strip(),
+                        confidence=0.5,
+                        evidence=[],
+                    )
+                )
         elif section == "actions" and line.startswith("- "):
             actions.append(line[2:].strip())
 
@@ -197,7 +206,7 @@ async def _call_anthropic(prompt: str, model: str, max_tokens: int) -> Explanati
         )
         text = response.content[0].text if response.content else ""
         result = _parse_response(text)
-        result.tokens_used = (response.usage.input_tokens + response.usage.output_tokens)
+        result.tokens_used = response.usage.input_tokens + response.usage.output_tokens
         return result
     except ImportError:
         logger.error("anthropic package not installed")

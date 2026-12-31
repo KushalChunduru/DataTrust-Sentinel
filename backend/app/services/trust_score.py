@@ -8,7 +8,7 @@ Health status: >= 85 Healthy (green), >= 70 Warning (yellow), < 70 Critical (red
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 
 @dataclass
@@ -52,11 +52,13 @@ def compute_trust_score(
         score = max(0.0, min(100.0, score))
         weighted_sum += score * default_weight
         total_weight += default_weight
-        dimensions.append({
-            "dimension": dim,
-            "score": round(score, 2),
-            "weight": default_weight,
-        })
+        dimensions.append(
+            {
+                "dimension": dim,
+                "score": round(score, 2),
+                "weight": default_weight,
+            }
+        )
 
     overall = round(weighted_sum / max(total_weight, 0.001), 2)
     health = _health_status(overall)
@@ -65,7 +67,7 @@ def compute_trust_score(
         "overall_score": overall,
         "health_status": health,
         "dimensions": dimensions,
-        "computed_at": datetime.now(timezone.utc).isoformat(),
+        "computed_at": datetime.now(UTC).isoformat(),
     }
 
 

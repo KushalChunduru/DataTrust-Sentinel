@@ -1,18 +1,20 @@
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import cursor_params, get_session
+from app.api.pagination import apply_cursor
 from app.auth import require_permission
 from app.ml.drift import detect_drift_from_profiles, drift_report_to_dict
-from app.models.asset import Asset, Column
+from app.models.asset import Asset, Column, SchemaSnapshot
 from app.models.schema_change import SchemaChangeEvent
 from app.models.user import User
 from app.schemas.asset import AssetResponse, AssetUpdate, ColumnResponse
 from app.schemas.common import CursorPage
+from app.services.cache import get_or_set
 from app.services.data_access import recent_snapshots
 
 router = APIRouter()
@@ -26,38 +28,63 @@ async def list_assets(
     pagination: dict = Depends(cursor_params),
     db: AsyncSession = Depends(get_session),
 ):
-    query = select(Asset).order_by(Asset.created_at.desc())
-    if source_id:
-        query = query.where(Asset.source_id == source_id)
-    if domain:
-        query = query.where(Asset.domain == domain)
-
-    if pagination["cursor"]:
-        try:
-            cursor_id = uuid.UUID(pagination["cursor"])
-            cursor_asset = await db.get(Asset, cursor_id)
-            if cursor_asset:
-                query = query.where(Asset.created_at < cursor_asset.created_at)
-        except ValueError:
-            pass
-
-    query = query.limit(pagination["limit"] + 1)
-    result = await db.execute(query)
-    items = list(result.scalars().all())
-
-    has_more = len(items) > pagination["limit"]
-    if has_more:
+    async def build() -> CursorPage[AssetResponse]:
+        query = select(Asset)
+        if source_id:
+            query = query.where(Asset.source_id == source_id)
+        if domain:
+            query = query.where(Asset.domain == domain)
+        query = await apply_cursor(db, query, Asset, Asset.created_at, pagination)
+        items = list((await db.execute(query)).scalars().all())
+        has_more = len(items) > pagination["limit"]
         items = items[: pagination["limit"]]
+        return CursorPage(
+            items=[AssetResponse.model_validate(a) for a in items],
+            next_cursor=str(items[-1].id) if has_more and items else None,
+            has_more=has_more,
+        )
 
-    return CursorPage(
-        items=[AssetResponse.model_validate(a) for a in items],
-        next_cursor=str(items[-1].id) if has_more and items else None,
-        has_more=has_more,
-    )
+    key = f"{source_id}:{domain}:{pagination['cursor']}:{pagination['limit']}"
+    return await get_or_set("asset_lists", key, build)
+
+
+async def _profile_response(db: AsyncSession, asset_id: uuid.UUID, newest: bool) -> dict:
+    if await db.get(Asset, asset_id) is None:
+        raise HTTPException(status_code=404, detail="Asset not found")
+    order = SchemaSnapshot.captured_at.desc() if newest else SchemaSnapshot.captured_at.asc()
+    snapshots = (
+        await db.execute(select(SchemaSnapshot).where(SchemaSnapshot.asset_id == asset_id).order_by(order))
+    ).scalars()
+    for snapshot in snapshots:
+        if isinstance(snapshot.columns_json.get("columns"), list):
+            return {
+                "asset_id": str(asset_id),
+                "run_id": str(snapshot.id),
+                "captured_at": snapshot.captured_at.isoformat(),
+                "profile": snapshot.columns_json,
+            }
+    raise HTTPException(status_code=404, detail="The asset has not been profiled")
+
+
+@router.get("/{asset_id}/profile/latest")
+async def get_latest_profile(
+    asset_id: uuid.UUID, _auth=require_permission("assets", "r"), db: AsyncSession = Depends(get_session)
+):
+    return await _profile_response(db, asset_id, newest=True)
+
+
+@router.get("/{asset_id}/profile/baseline")
+async def get_baseline_profile(
+    asset_id: uuid.UUID, _auth=require_permission("assets", "r"), db: AsyncSession = Depends(get_session)
+):
+    """The first profile of the asset, which later ones are compared with."""
+    return await _profile_response(db, asset_id, newest=False)
 
 
 @router.get("/{asset_id}", response_model=AssetResponse)
-async def get_asset(asset_id: uuid.UUID, user=require_permission("assets", "r"), db: AsyncSession = Depends(get_session)):
+async def get_asset(
+    asset_id: uuid.UUID, user=require_permission("assets", "r"), db: AsyncSession = Depends(get_session)
+):
     asset = await db.get(Asset, asset_id)
     if not asset:
         raise HTTPException(status_code=404, detail="Asset not found")
@@ -84,10 +111,10 @@ async def update_asset(
 
 
 @router.get("/{asset_id}/columns", response_model=list[ColumnResponse])
-async def list_asset_columns(asset_id: uuid.UUID, user=require_permission("assets", "r"), db: AsyncSession = Depends(get_session)):
-    result = await db.execute(
-        select(Column).where(Column.asset_id == asset_id).order_by(Column.ordinal_position)
-    )
+async def list_asset_columns(
+    asset_id: uuid.UUID, user=require_permission("assets", "r"), db: AsyncSession = Depends(get_session)
+):
+    result = await db.execute(select(Column).where(Column.asset_id == asset_id).order_by(Column.ordinal_position))
     return [ColumnResponse.model_validate(c) for c in result.scalars().all()]
 
 
@@ -101,7 +128,7 @@ async def get_asset_drift(
     if await db.get(Asset, asset_id) is None:
         raise HTTPException(status_code=404, detail="Asset not found")
 
-    snapshots = await recent_snapshots(db, asset_id)
+    snapshots = [s for s in await recent_snapshots(db, asset_id, 10) if isinstance(s.columns_json.get("columns"), list)]
     if len(snapshots) < 2:
         return {
             "asset_id": str(asset_id),
@@ -193,7 +220,7 @@ async def acknowledge_schema_change(
     if acknowledged_by and await db.get(User, acknowledged_by) is None:
         raise HTTPException(status_code=422, detail="Unknown user")
 
-    event.acknowledged_at = datetime.now(timezone.utc)
+    event.acknowledged_at = datetime.now(UTC)
     event.acknowledged_by = acknowledged_by
     await db.flush()
 

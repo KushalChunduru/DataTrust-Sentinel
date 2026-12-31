@@ -9,13 +9,12 @@ from typing import Any
 
 import pandas as pd
 
-from .base import BaseConnector, BudgetExceededError, ConnectionConfig, QueryBudget
+from .base import BaseConnector, ConnectionConfig, QueryBudget
 
 logger = logging.getLogger(__name__)
 
 
 class CSVConnector(BaseConnector):
-
     def __init__(self, config: ConnectionConfig, raw_config: dict[str, Any]) -> None:
         super().__init__(config)
         self._raw = raw_config
@@ -45,12 +44,14 @@ class CSVConnector(BaseConnector):
                 )
                 cols = []
                 for i, (col, dtype) in enumerate(df.dtypes.items()):
-                    cols.append({
-                        "column_name": col,
-                        "data_type": str(dtype),
-                        "is_nullable": True,
-                        "ordinal_position": i,
-                    })
+                    cols.append(
+                        {
+                            "column_name": col,
+                            "data_type": str(dtype),
+                            "is_nullable": True,
+                            "ordinal_position": i,
+                        }
+                    )
                 schema[table] = cols
             except Exception as e:
                 logger.warning("Failed to read schema for %s: %s", table, e)
@@ -69,9 +70,7 @@ class CSVConnector(BaseConnector):
                 count += 1
         return max(0, count - 1)  # subtract header
 
-    async def get_sample(
-        self, table: str, limit: int = 100, budget: QueryBudget | None = None
-    ) -> pd.DataFrame:
+    async def get_sample(self, table: str, limit: int = 100, budget: QueryBudget | None = None) -> pd.DataFrame:
         budget = budget or QueryBudget()
         effective_limit = min(limit, budget.max_rows)
         filepath = os.path.join(self._base_path(), table)
@@ -82,18 +81,12 @@ class CSVConnector(BaseConnector):
             encoding=self._encoding(),
         )
 
-    async def execute_query(
-        self, query: str, budget: QueryBudget | None = None
-    ) -> pd.DataFrame:
-        raise NotImplementedError(
-            "CSV connector does not support SQL queries. Use get_sample() to read files."
-        )
+    async def execute_query(self, query: str, budget: QueryBudget | None = None) -> pd.DataFrame:
+        raise NotImplementedError("CSV connector does not support SQL queries. Use get_sample() to read files.")
 
     async def get_profiling_metrics(self, table: str) -> dict:
         filepath = os.path.join(self._base_path(), table)
-        df = pd.read_csv(
-            filepath, delimiter=self._delimiter(), encoding=self._encoding()
-        )
+        df = pd.read_csv(filepath, delimiter=self._delimiter(), encoding=self._encoding())
         total_rows = len(df)
         metrics: dict[str, Any] = {"table": table, "total_rows": total_rows, "columns": {}}
         for col in df.columns:
@@ -103,11 +96,13 @@ class CSVConnector(BaseConnector):
                 "distinct_count": int(df[col].nunique()),
             }
             if pd.api.types.is_numeric_dtype(df[col]):
-                col_metrics.update({
-                    "mean": float(df[col].mean()) if not df[col].isna().all() else None,
-                    "stddev": float(df[col].std()) if not df[col].isna().all() else None,
-                    "min": str(df[col].min()) if not df[col].isna().all() else None,
-                    "max": str(df[col].max()) if not df[col].isna().all() else None,
-                })
+                col_metrics.update(
+                    {
+                        "mean": float(df[col].mean()) if not df[col].isna().all() else None,
+                        "stddev": float(df[col].std()) if not df[col].isna().all() else None,
+                        "min": str(df[col].min()) if not df[col].isna().all() else None,
+                        "max": str(df[col].max()) if not df[col].isna().all() else None,
+                    }
+                )
             metrics["columns"][col] = col_metrics
         return metrics

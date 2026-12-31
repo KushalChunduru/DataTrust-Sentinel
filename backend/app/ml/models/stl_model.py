@@ -39,9 +39,7 @@ class STLDetector:
 
     def fit(self, values: NDArray[np.float64]) -> STLDetector:
         if len(values) < 2 * self.period:
-            raise ValueError(
-                f"STL needs at least {2 * self.period} points (2 * period={self.period})"
-            )
+            raise ValueError(f"STL needs at least {2 * self.period} points (2 * period={self.period})")
         stl = STL(values, period=self.period, robust=self.robust)
         result = stl.fit()
         residual = result.resid

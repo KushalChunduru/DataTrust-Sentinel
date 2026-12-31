@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
-from enum import Enum
+from enum import StrEnum
 
 
-class HealthStatus(str, Enum):
+class HealthStatus(StrEnum):
     HEALTHY = "healthy"
     WARNING = "warning"
     CRITICAL = "critical"
@@ -163,7 +163,7 @@ def aggregate_trust_scores(
     if total_weight == 0:
         total_weight = 1.0
 
-    overall = sum(s.overall * w for s, w in zip(scores, weights)) / total_weight
+    overall = sum(s.overall * w for s, w in zip(scores, weights, strict=False)) / total_weight
 
     dim_names = [d.name for d in scores[0].dimensions] if scores[0].dimensions else []
     agg_dims = []

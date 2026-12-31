@@ -3,16 +3,16 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import Field
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import cursor_params, get_default_org_id, get_session
 from app.auth import require_permission
 from app.models.asset import Asset, Column
 from app.models.rule import Rule, RuleVersion
-from app.models.validation import ValidationResult, ValidationRun
+from app.models.validation import ValidationResult
 from app.schemas.common import CursorPage, RequestModel
-from app.schemas.rule import RuleCreate, RuleResponse, RuleUpdate, ValidationResultResponse, ValidationRunResponse
+from app.schemas.rule import RuleCreate, RuleResponse, RuleUpdate, ValidationResultResponse
 from app.services.gx_exporter import export_rules_to_gx
 from app.services.rule_templates import create_rule_from_template, list_templates
 from app.services.validation import run_rules, update_trust_score
@@ -63,7 +63,9 @@ async def list_rules(
 
 
 @router.post("", response_model=RuleResponse, status_code=201)
-async def create_rule(body: RuleCreate, _auth=require_permission("rules", "c"), db: AsyncSession = Depends(get_session)):
+async def create_rule(
+    body: RuleCreate, _auth=require_permission("rules", "c"), db: AsyncSession = Depends(get_session)
+):
     rule = Rule(
         org_id=_auth.org_id,
         name=body.name,
@@ -140,7 +142,7 @@ async def create_from_template(
             overrides=body.overrides,
         )
     except ValueError as e:
-        raise HTTPException(status_code=422, detail=str(e))
+        raise HTTPException(status_code=422, detail=str(e)) from e
     if rule_data is None:
         raise HTTPException(status_code=404, detail=f"Template '{body.template_id}' not found")
     if await db.get(Asset, body.asset_id) is None:
@@ -212,10 +214,14 @@ async def update_rule(
 
 
 @router.delete("/{rule_id}", status_code=204)
-async def delete_rule(rule_id: uuid.UUID, _auth=require_permission("rules", "d"), db: AsyncSession = Depends(get_session)):
+async def delete_rule(
+    rule_id: uuid.UUID, _auth=require_permission("rules", "d"), db: AsyncSession = Depends(get_session)
+):
     rule = await db.get(Rule, rule_id)
     if not rule:
         raise HTTPException(status_code=404, detail="Rule not found")
+    # Results do not cascade from the rule; its run totals stay as history.
+    await db.execute(delete(ValidationResult).where(ValidationResult.rule_id == rule.id))
     await db.delete(rule)
 
 

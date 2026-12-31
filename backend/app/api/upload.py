@@ -10,14 +10,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import get_session
 from app.auth import require_permission
 from app.config import settings
-from app.models.asset import Asset, Column as ColumnModel
+from app.logging_config import redact_text
+from app.models.asset import Asset
+from app.models.asset import Column as ColumnModel
 from app.models.source import Source
+from app.services.event_bus import EventType, emit
 from app.services.profiler import infer_schema, profile_dataframe
 from app.services.upload_checks import check_upload
 
 router = APIRouter()
 
-UPLOAD_DIR = Path("/tmp/datatrust_uploads")
+UPLOAD_DIR = Path(settings.UPLOAD_DIR)
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 
@@ -55,7 +58,7 @@ async def upload_csv(
             df = pd.read_csv(save_path)
     except Exception as e:
         save_path.unlink(missing_ok=True)
-        raise HTTPException(status_code=422, detail=f"Failed to parse file: {e}")
+        raise HTTPException(status_code=422, detail=f"Failed to parse file: {redact_text(str(e))[:200]}") from e
 
     source = Source(
         org_id=_auth.org_id,
@@ -94,6 +97,7 @@ async def upload_csv(
         db.add(col)
 
     profile_result = profile_dataframe(df)
+    emit(db, EventType.PROFILING_COMPLETE, "asset", asset.id, f"Uploaded and profiled {base_name}")
 
     await db.commit()
 

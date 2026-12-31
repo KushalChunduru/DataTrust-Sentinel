@@ -4,7 +4,7 @@ import hashlib
 import logging
 import time
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
 
 from fastapi import Depends, HTTPException, Request, status
@@ -45,15 +45,20 @@ def _row(admin: str, steward: str, engineer: str, analyst: str, viewer: str) -> 
 # c = create, r = read, u = update, d = delete
 PERMISSION_MATRIX: dict[str, dict[str, set[str]]] = {
     #                      admin   steward engineer analyst viewer
-    "sources":        _row("crud", "r",    "crud",  "r",    "r"),
-    "assets":         _row("crud", "ru",   "r",     "r",    "r"),
-    "rules":          _row("crud", "crud", "r",     "r",    "r"),
-    "anomalies":      _row("crud", "ru",   "ru",    "r",    "r"),
-    "incidents":      _row("crud", "crud", "ru",    "r",    ""),
-    "users":          _row("crud", "",     "",      "",     ""),
-    "scheduler":      _row("crud", "r",    "crud",  "",     ""),
-    "alert_channels": _row("crud", "crud", "r",     "r",    ""),
-    "reports":        _row("crud", "crud", "crud",  "r",    "r"),
+    "sources": _row("crud", "r", "crud", "r", "r"),
+    "assets": _row("crud", "ru", "r", "r", "r"),
+    "rules": _row("crud", "crud", "r", "r", "r"),
+    "anomalies": _row("crud", "ru", "ru", "r", "r"),
+    "incidents": _row("crud", "crud", "ru", "r", ""),
+    "users": _row("crud", "", "", "", ""),
+    "scheduler": _row("crud", "r", "crud", "", ""),
+    "alert_channels": _row("crud", "crud", "r", "r", ""),
+    "reports": _row("crud", "crud", "crud", "r", "r"),
+    "classification": _row("crud", "crud", "r", "r", ""),
+    "lineage": _row("crud", "r", "r", "r", "r"),
+    "audit": _row("r", "r", "", "", ""),
+    "domains": _row("crud", "ru", "r", "r", "r"),
+    "settings": _row("crud", "", "", "", ""),
 }
 
 
@@ -69,7 +74,7 @@ def verify_password(plain: str, hashed: str | None) -> bool:
 
 
 def _create_token(token_type: str, user_id: uuid.UUID, org_id: uuid.UUID, lifetime: timedelta) -> tuple[str, datetime]:
-    expire = datetime.now(timezone.utc) + lifetime
+    expire = datetime.now(UTC) + lifetime
     payload = {"sub": str(user_id), "org": str(org_id), "exp": expire, "type": token_type, "jti": str(uuid.uuid4())}
     return jwt.encode(payload, settings.SECRET_KEY, algorithm=settings.ALGORITHM), expire
 

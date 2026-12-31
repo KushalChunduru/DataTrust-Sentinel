@@ -11,7 +11,9 @@ from app.models.base import Base, UUIDPrimaryKey
 class SchemaChangeEvent(Base, UUIDPrimaryKey):
     __tablename__ = "schema_change_event"
 
-    asset_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("asset.id", ondelete="CASCADE"), nullable=False)
+    asset_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("asset.id", ondelete="CASCADE"), nullable=False
+    )
     detected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     change_type: Mapped[str] = mapped_column(String(30), nullable=False)
     column_name: Mapped[str] = mapped_column(String(500), nullable=False)

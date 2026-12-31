@@ -25,6 +25,8 @@ class AnomalyResponse(ORMBase):
 
 class AnomalyAcknowledge(RequestModel):
     status: str = Field(default="acknowledged", pattern="^(acknowledged|resolved)$")
+    label: str | None = Field(None, pattern="^(TP|FP)$")  # was it a real problem?
+    comment: str | None = None
 
 
 class AnomalyFeedbackCreate(RequestModel):

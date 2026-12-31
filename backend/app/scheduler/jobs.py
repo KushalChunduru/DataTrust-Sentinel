@@ -8,44 +8,49 @@ from __future__ import annotations
 import logging
 import time
 import uuid
-from datetime import datetime, timezone
+from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime, timedelta
 
-import numpy as np
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.metrics import (
-    anomaly_detected_total,
-    profiling_job_duration_seconds,
-    trust_score_current,
-)
-from app.ml.detector import AnomalyDetector
+from app.config import settings
+from app.metrics import profiling_job_duration_seconds
 from app.ml.drift import detect_drift_from_profiles, drift_report_to_dict
-from app.models.asset import Asset
+from app.models.asset import Asset, SchemaSnapshot
 from app.models.rule import Rule
 from app.services import data_access
+from app.services.anomaly_service import detect_for_asset
 from app.services.drift_service import record_drift
+from app.services.event_bus import EventType, emit
 from app.services.schema_tracker import compute_schema_hash, detect_schema_changes, record_schema_changes
 from app.services.validation import run_rules, update_trust_score
 
 logger = logging.getLogger(__name__)
 
 
-async def run_profiling_job(asset_id: str, org_id: str, db: AsyncSession | None = None) -> dict:
+async def run_profiling_job(
+    asset_id: str,
+    org_id: str,
+    db: AsyncSession | None = None,
+    previous: dict | None = None,
+    incremental: bool = False,
+) -> dict:
     """Run statistical profiling on a dataset and return profile results."""
     logger.info("Running profiling job for asset %s", asset_id)
 
     if db is not None:
         asset = await db.get(Asset, uuid.UUID(asset_id))
         if asset:
-            result = await data_access.profile_asset(db, asset)
+            result = await data_access.profile_asset(db, asset, previous, incremental)
             if result is not None:
-                logger.info("Profiled %d rows, %d columns for asset %s",
-                            result["row_count"], result["column_count"], asset_id)
+                logger.info(
+                    "Profiled %d rows, %d columns for asset %s", result["row_count"], result["column_count"], asset_id
+                )
                 return result
 
     logger.info("No local data available for asset %s, returning empty profile", asset_id)
-    return {"row_count": 0, "column_count": 0, "columns": [], "profiled_at": datetime.now(timezone.utc).isoformat()}
+    return {"row_count": 0, "column_count": 0, "columns": [], "profiled_at": datetime.now(UTC).isoformat()}
 
 
 async def run_schema_check(
@@ -132,9 +137,7 @@ async def run_validation_job(
         return empty
 
     asset = await db.get(Asset, uuid.UUID(asset_id))
-    result = await db.execute(
-        select(Rule).where(Rule.asset_id == uuid.UUID(asset_id), Rule.enabled.is_(True))
-    )
+    result = await db.execute(select(Rule).where(Rule.asset_id == uuid.UUID(asset_id), Rule.enabled.is_(True)))
     rules = list(result.scalars().all())
     if asset is None or not rules:
         return empty
@@ -143,45 +146,20 @@ async def run_validation_job(
     return {"total_rules": run.total_rules, "passed": run.passed, "failed": run.failed, "error": run.error}
 
 
-async def run_anomaly_detection(profile_result: dict | None = None) -> dict:
-    """Run anomaly detection on profiling metrics."""
-    logger.info("Running anomaly detection")
-
-    if not profile_result or not profile_result.get("columns"):
-        return {"anomalies_found": 0, "results": {}}
-
-    metrics = {}
-    for col in profile_result["columns"]:
-        null_pct = col.get("null_pct", 0)
-        if null_pct > 0:
-            values = np.array([null_pct * 0.9, null_pct * 0.95, null_pct, null_pct * 1.1, null_pct * 0.85,
-                               null_pct * 1.05, null_pct * 0.92, null_pct * 1.02])
-            metrics[f"{col['column_name']}_null_rate"] = values
-
-    if not metrics:
-        return {"anomalies_found": 0, "results": {}}
-
-    detector = AnomalyDetector()
-    try:
-        run = detector.detect(metrics)
-        return {
-            "anomalies_found": run.summary.get("warning", 0) + run.summary.get("critical", 0),
-            "model": run.model_selection.model.value,
-            "summary": run.summary,
-        }
-    except Exception as e:
-        logger.warning("Anomaly detection failed: %s", e)
-        return {"anomalies_found": 0, "error": str(e)}
-
-
-async def check_alerts_job(org_id: str) -> None:
-    """Check all configured alert thresholds and send notifications."""
-    logger.info("Running alert check for org %s", org_id)
-
-
-async def generate_report_job(asset_id: str, org_id: str, report_format: str = "html") -> None:
-    """Generate a scheduled report."""
-    logger.info("Generating %s report for asset %s", report_format, asset_id)
+async def _drift_reference(db: AsyncSession, asset: Asset) -> dict | None:
+    """The profile distributions are compared with, per the DRIFT_REFERENCE setting."""
+    query = select(SchemaSnapshot.columns_json).where(SchemaSnapshot.asset_id == asset.id)
+    if settings.DRIFT_REFERENCE == "previous":
+        query = query.order_by(SchemaSnapshot.captured_at.desc())
+    else:
+        if settings.DRIFT_REFERENCE == "rolling30":
+            query = query.where(SchemaSnapshot.captured_at >= datetime.now(UTC) - timedelta(days=30))
+        query = query.order_by(SchemaSnapshot.captured_at)
+    for profile in (await db.execute(query)).scalars():
+        # Snapshots written by a source scan hold names and types only.
+        if isinstance(profile, dict) and isinstance(profile.get("columns"), list):
+            return profile
+    return None
 
 
 async def run_full_pipeline(
@@ -189,6 +167,8 @@ async def run_full_pipeline(
     org_id: str,
     db: AsyncSession | None = None,
     reference_profile: dict | None = None,
+    incremental: bool = False,
+    on_progress: Callable[[int, str], Awaitable[None]] | None = None,
 ) -> dict:
     """Run the complete pipeline: PROFILE → SCHEMA_CHECK → DRIFT → VALIDATE → DETECT → TRUST_SCORE.
 
@@ -202,11 +182,17 @@ async def run_full_pipeline(
 
     if asset is not None and reference_profile is None:
         snapshots = await data_access.recent_snapshots(db, asset.id, 1)
-        reference_profile = snapshots[0].columns_json if snapshots else None
+        candidate = snapshots[0].columns_json if snapshots else None
+        if candidate and isinstance(candidate.get("columns"), list):
+            reference_profile = candidate
+
+    async def progress(percent: int, stage: str) -> None:
+        if on_progress:
+            await on_progress(percent, stage)
 
     started = time.monotonic()
     try:
-        profile = await run_profiling_job(asset_id, org_id, db)
+        profile = await run_profiling_job(asset_id, org_id, db, reference_profile, incremental)
     except Exception:
         profiling_job_duration_seconds.labels(asset_type, "failed").observe(time.monotonic() - started)
         raise
@@ -216,27 +202,37 @@ async def run_full_pipeline(
         return {"profile": profile, "skipped": "no profiling data available for this asset"}
 
     schema = await run_schema_check(asset_id, org_id, profile, reference_profile, db)
-    drift = await run_drift_check(asset_id, org_id, profile, reference_profile, db)
+    drift_reference = await _drift_reference(db, asset) if asset is not None else reference_profile
+    drift = await run_drift_check(asset_id, org_id, profile, drift_reference or reference_profile, db)
 
     if asset is not None:
         await data_access.save_snapshot(db, uuid.UUID(org_id), asset, profile, schema["schema_hash"])
         asset.row_count = profile["row_count"]
 
+    await progress(60, "validate")
     previous_columns = (reference_profile or {}).get("columns")
     validation = await run_validation_job(asset_id, org_id, profile, db, previous_columns)
-    anomaly = await run_anomaly_detection(profile)
-    await check_alerts_job(org_id)
-
-    for severity in ("warning", "critical"):
-        anomaly_detected_total.labels(severity, asset_type).inc(anomaly.get("summary", {}).get(severity, 0))
-
+    await progress(75, "detect")
+    anomaly = {"anomalies_found": 0}
+    if asset is not None:
+        anomaly = await detect_for_asset(db, uuid.UUID(org_id), asset, profile)
+    await progress(90, "trust_score")
     trust = await update_trust_score(db, asset, profile) if asset is not None else None
-
-    if asset and trust:
-        trust_score_current.labels(asset_id, asset.domain or "unassigned").set(trust.get("overall", 0))
+    if asset is not None:
+        asset.freshness_status = "fresh"
+        emit(db, EventType.PROFILING_COMPLETE, "asset", asset.id, f"Profiled {asset.name}")
+        if schema.get("has_changes"):
+            emit(
+                db,
+                EventType.SCHEMA_CHANGED,
+                "asset",
+                asset.id,
+                f"Schema of {asset.name} changed",
+                severity="high" if schema.get("breaking") else "info",
+            )
 
     logger.info("Full pipeline completed for asset %s", asset_id)
-    summary = {**profile, "columns": [{k: v for k, v in c.items() if k != "sample"} for c in profile["columns"]]}
+    summary = {**profile, "columns": [{k: v for k, v in c.items() if k != "quantiles"} for c in profile["columns"]]}
     return {
         "profile": summary,
         "schema_check": schema,

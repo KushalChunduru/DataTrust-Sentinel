@@ -6,10 +6,11 @@ rule pass/fail stats, and profiling statistics.
 
 from __future__ import annotations
 
+import html
 import json
 import logging
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -36,7 +37,7 @@ def generate_report_json(data: dict[str, Any]) -> str:
     """Generate a JSON report."""
     report = {
         "report_id": str(uuid.uuid4()),
-        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "generated_at": datetime.now(UTC).isoformat(),
         **data,
     }
     return json.dumps(report, indent=2, default=str)
@@ -47,9 +48,10 @@ def generate_report_pdf(data: dict[str, Any]) -> bytes:
     html = generate_report_html(data)
     try:
         from weasyprint import HTML
+
         return HTML(string=html).write_pdf()
-    except ImportError:
-        logger.warning("weasyprint not installed, returning HTML as bytes")
+    except (ImportError, OSError):  # OSError: the native Pango/Cairo libraries are missing
+        logger.warning("weasyprint is unavailable, returning HTML as bytes")
         return html.encode("utf-8")
 
 
@@ -63,7 +65,7 @@ def build_report_data(
 ) -> dict[str, Any]:
     return {
         "asset_name": asset_name,
-        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "generated_at": datetime.now(UTC).isoformat(),
         "trust_score": trust_score,
         "profiling_stats": profiling_stats,
         "validation_summary": validation_summary or {"total": 0, "passed": 0, "failed": 0},
@@ -76,7 +78,7 @@ def _fallback_html_report(data: dict[str, Any]) -> str:
     trust = data.get("trust_score") or {}
     score = trust.get("overall_score", "N/A")
     status = trust.get("health_status", "unknown")
-    asset = data.get("asset_name", "Unknown")
+    asset = html.escape(str(data.get("asset_name", "Unknown")))
     generated = data.get("generated_at", "")
 
     validation = data.get("validation_summary", {})
@@ -86,9 +88,9 @@ def _fallback_html_report(data: dict[str, Any]) -> str:
     for dim in trust.get("dimensions", []):
         dimensions_html += f"""
         <tr>
-            <td>{dim['dimension'].title()}</td>
-            <td>{dim['score']}</td>
-            <td>{dim['weight']}</td>
+            <td>{html.escape(dim["dimension"].title())}</td>
+            <td>{dim["score"]}</td>
+            <td>{dim["weight"]}</td>
         </tr>"""
 
     return f"""<!DOCTYPE html>
@@ -127,13 +129,13 @@ def _fallback_html_report(data: dict[str, Any]) -> str:
     <h2>Validation Summary</h2>
     <table>
         <tr><th>Total Rules</th><th>Passed</th><th>Failed</th></tr>
-        <tr><td>{validation.get('total', 0)}</td><td>{validation.get('passed', 0)}</td><td>{validation.get('failed', 0)}</td></tr>
+        <tr><td>{validation.get("total", 0)}</td><td>{validation.get("passed", 0)}</td><td>{validation.get("failed", 0)}</td></tr>
     </table>
 
     <h2>Anomaly Summary</h2>
     <table>
         <tr><th>Total</th><th>Open</th><th>Acknowledged</th><th>Resolved</th></tr>
-        <tr><td>{anomaly.get('total', 0)}</td><td>{anomaly.get('open', 0)}</td><td>{anomaly.get('acknowledged', 0)}</td><td>{anomaly.get('resolved', 0)}</td></tr>
+        <tr><td>{anomaly.get("total", 0)}</td><td>{anomaly.get("open", 0)}</td><td>{anomaly.get("acknowledged", 0)}</td><td>{anomaly.get("resolved", 0)}</td></tr>
     </table>
 </body>
 </html>"""

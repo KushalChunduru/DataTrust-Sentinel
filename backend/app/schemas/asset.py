@@ -21,6 +21,7 @@ class AssetUpdate(RequestModel):
     domain: str | None = None
     tags: list[str] | None = None
     owner_id: uuid.UUID | None = None
+    criticality: int | None = Field(None, ge=1, le=4)
 
 
 class AssetResponse(ORMBase):
@@ -37,6 +38,7 @@ class AssetResponse(ORMBase):
     owner_id: uuid.UUID | None
     freshness_status: str
     quality_score: float | None
+    criticality: int = 2
     created_at: datetime
     updated_at: datetime
 

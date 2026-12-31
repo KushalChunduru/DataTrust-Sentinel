@@ -4,16 +4,18 @@ Revision ID: 001
 Revises: None
 Create Date: 2026-12-28
 """
-from typing import Sequence, Union
 
-from alembic import op
+from collections.abc import Sequence
+
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 
+from alembic import op
+
 revision: str = "001"
-down_revision: Union[str, None] = None
-branch_labels: Union[str, Sequence[str], None] = None
-depends_on: Union[str, Sequence[str], None] = None
+down_revision: str | None = None
+branch_labels: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
@@ -64,14 +66,25 @@ def upgrade() -> None:
 
     op.create_table(
         "role_permission",
-        sa.Column("role_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("role.id", ondelete="CASCADE"), primary_key=True),
-        sa.Column("permission_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("permission.id", ondelete="CASCADE"), primary_key=True),
+        sa.Column(
+            "role_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("role.id", ondelete="CASCADE"), primary_key=True
+        ),
+        sa.Column(
+            "permission_id",
+            postgresql.UUID(as_uuid=True),
+            sa.ForeignKey("permission.id", ondelete="CASCADE"),
+            primary_key=True,
+        ),
     )
 
     op.create_table(
         "user_role",
-        sa.Column("user_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("user.id", ondelete="CASCADE"), primary_key=True),
-        sa.Column("role_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("role.id", ondelete="CASCADE"), primary_key=True),
+        sa.Column(
+            "user_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("user.id", ondelete="CASCADE"), primary_key=True
+        ),
+        sa.Column(
+            "role_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("role.id", ondelete="CASCADE"), primary_key=True
+        ),
         sa.Column("granted_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
         sa.Column("granted_by", postgresql.UUID(as_uuid=True), sa.ForeignKey("user.id"), nullable=True),
     )
@@ -96,7 +109,13 @@ def upgrade() -> None:
     op.create_table(
         "source_credential_ref",
         sa.Column("id", postgresql.UUID(as_uuid=True), server_default=sa.text("gen_random_uuid()"), primary_key=True),
-        sa.Column("source_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("source.id", ondelete="CASCADE"), nullable=False, unique=True),
+        sa.Column(
+            "source_id",
+            postgresql.UUID(as_uuid=True),
+            sa.ForeignKey("source.id", ondelete="CASCADE"),
+            nullable=False,
+            unique=True,
+        ),
         sa.Column("secret_backend", sa.String(50), nullable=False),
         sa.Column("secret_path", sa.Text, nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
@@ -155,7 +174,9 @@ def upgrade() -> None:
     op.create_table(
         "column",
         sa.Column("id", postgresql.UUID(as_uuid=True), server_default=sa.text("gen_random_uuid()"), primary_key=True),
-        sa.Column("asset_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("asset.id", ondelete="CASCADE"), nullable=False),
+        sa.Column(
+            "asset_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("asset.id", ondelete="CASCADE"), nullable=False
+        ),
         sa.Column("name", sa.String(500), nullable=False),
         sa.Column("data_type", sa.String(100), nullable=False),
         sa.Column("ordinal_position", sa.Integer, nullable=False),
@@ -172,7 +193,9 @@ def upgrade() -> None:
     op.create_table(
         "schema_snapshot",
         sa.Column("id", postgresql.UUID(as_uuid=True), server_default=sa.text("gen_random_uuid()"), primary_key=True),
-        sa.Column("asset_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("asset.id", ondelete="CASCADE"), nullable=False),
+        sa.Column(
+            "asset_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("asset.id", ondelete="CASCADE"), nullable=False
+        ),
         sa.Column("scan_job_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("scan_job.id"), nullable=False),
         sa.Column("schema_hash", sa.String(64), nullable=False),
         sa.Column("columns_json", postgresql.JSONB, nullable=False),
@@ -197,7 +220,9 @@ def upgrade() -> None:
         sa.Column("id", postgresql.UUID(as_uuid=True), server_default=sa.text("gen_random_uuid()"), nullable=False),
         sa.Column("asset_id", postgresql.UUID(as_uuid=True), nullable=False),
         sa.Column("column_id", postgresql.UUID(as_uuid=True), nullable=True),
-        sa.Column("metric_def_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("metric_definition.id"), nullable=False),
+        sa.Column(
+            "metric_def_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("metric_definition.id"), nullable=False
+        ),
         sa.Column("value", sa.Float, nullable=False),
         sa.Column("measured_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("job_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("job.id"), nullable=True),
@@ -238,7 +263,9 @@ def upgrade() -> None:
     op.create_table(
         "rule_version",
         sa.Column("id", postgresql.UUID(as_uuid=True), server_default=sa.text("gen_random_uuid()"), primary_key=True),
-        sa.Column("rule_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("rule.id", ondelete="CASCADE"), nullable=False),
+        sa.Column(
+            "rule_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("rule.id", ondelete="CASCADE"), nullable=False
+        ),
         sa.Column("version", sa.Integer, nullable=False),
         sa.Column("parameters", postgresql.JSONB, nullable=False),
         sa.Column("severity", sa.String(10), nullable=False),
@@ -262,7 +289,12 @@ def upgrade() -> None:
     op.create_table(
         "validation_result",
         sa.Column("id", postgresql.UUID(as_uuid=True), server_default=sa.text("gen_random_uuid()"), primary_key=True),
-        sa.Column("validation_run_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("validation_run.id", ondelete="CASCADE"), nullable=False),
+        sa.Column(
+            "validation_run_id",
+            postgresql.UUID(as_uuid=True),
+            sa.ForeignKey("validation_run.id", ondelete="CASCADE"),
+            nullable=False,
+        ),
         sa.Column("rule_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("rule.id"), nullable=False),
         sa.Column("rule_version", sa.Integer, nullable=False),
         sa.Column("status", sa.String(10), nullable=False),
@@ -282,7 +314,9 @@ def upgrade() -> None:
         sa.Column("cron_expression", sa.String(100), nullable=False),
         sa.Column("monitor_type", sa.String(20), nullable=False),
         sa.Column("configuration", postgresql.JSONB, nullable=False, server_default="{}"),
-        sa.Column("alert_channel_ids", postgresql.ARRAY(postgresql.UUID(as_uuid=True)), nullable=False, server_default="{}"),
+        sa.Column(
+            "alert_channel_ids", postgresql.ARRAY(postgresql.UUID(as_uuid=True)), nullable=False, server_default="{}"
+        ),
         sa.Column("enabled", sa.Boolean, nullable=False, server_default="true"),
         sa.Column("last_run_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("next_run_at", sa.DateTime(timezone=True), nullable=True),
@@ -325,8 +359,12 @@ def upgrade() -> None:
         sa.Column("severity", sa.String(10), nullable=False),
         sa.Column("status", sa.String(20), nullable=False, server_default="open"),
         sa.Column("assigned_to", postgresql.UUID(as_uuid=True), sa.ForeignKey("user.id"), nullable=True),
-        sa.Column("linked_anomaly_ids", postgresql.ARRAY(postgresql.UUID(as_uuid=True)), nullable=False, server_default="{}"),
-        sa.Column("linked_asset_ids", postgresql.ARRAY(postgresql.UUID(as_uuid=True)), nullable=False, server_default="{}"),
+        sa.Column(
+            "linked_anomaly_ids", postgresql.ARRAY(postgresql.UUID(as_uuid=True)), nullable=False, server_default="{}"
+        ),
+        sa.Column(
+            "linked_asset_ids", postgresql.ARRAY(postgresql.UUID(as_uuid=True)), nullable=False, server_default="{}"
+        ),
         sa.Column("resolution_notes", sa.Text, nullable=True),
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
         sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
@@ -336,7 +374,12 @@ def upgrade() -> None:
     op.create_table(
         "incident_event",
         sa.Column("id", postgresql.UUID(as_uuid=True), server_default=sa.text("gen_random_uuid()"), primary_key=True),
-        sa.Column("incident_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("incident.id", ondelete="CASCADE"), nullable=False),
+        sa.Column(
+            "incident_id",
+            postgresql.UUID(as_uuid=True),
+            sa.ForeignKey("incident.id", ondelete="CASCADE"),
+            nullable=False,
+        ),
         sa.Column("event_type", sa.String(30), nullable=False),
         sa.Column("actor_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("user.id"), nullable=False),
         sa.Column("payload", postgresql.JSONB, nullable=False, server_default="{}"),
@@ -364,7 +407,9 @@ def upgrade() -> None:
     op.create_table(
         "anomaly_feedback",
         sa.Column("id", postgresql.UUID(as_uuid=True), server_default=sa.text("gen_random_uuid()"), primary_key=True),
-        sa.Column("anomaly_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("anomaly.id", ondelete="CASCADE"), nullable=False),
+        sa.Column(
+            "anomaly_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("anomaly.id", ondelete="CASCADE"), nullable=False
+        ),
         sa.Column("label", sa.String(20), nullable=False),
         sa.Column("comment", sa.Text, nullable=True),
         sa.Column("user_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("user.id"), nullable=False),
@@ -400,7 +445,9 @@ def upgrade() -> None:
         sa.Column("column_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("column.id"), nullable=False, unique=True),
         sa.Column("strategy", sa.String(20), nullable=False),
         sa.Column("parameters", postgresql.JSONB, nullable=False, server_default="{}"),
-        sa.Column("applies_to_roles", postgresql.ARRAY(postgresql.UUID(as_uuid=True)), nullable=False, server_default="{}"),
+        sa.Column(
+            "applies_to_roles", postgresql.ARRAY(postgresql.UUID(as_uuid=True)), nullable=False, server_default="{}"
+        ),
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
         sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
     )
@@ -458,16 +505,39 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     tables = [
-        "audit_event", "alert_delivery", "alert_channel",
-        "masking_policy", "classification", "lineage_edge",
-        "anomaly_feedback", "anomaly", "incident_event", "incident",
-        "model_version", "sensitivity_label", "monitor",
-        "validation_result", "validation_run", "rule_version", "rule",
-        "sketch_blob", "metric_value", "metric_definition",
-        "schema_snapshot", "column", "asset",
-        "scan_job", "job", "source_credential_ref", "source",
-        "user_role", "role_permission", "permission", "role",
-        "user", "organization",
+        "audit_event",
+        "alert_delivery",
+        "alert_channel",
+        "masking_policy",
+        "classification",
+        "lineage_edge",
+        "anomaly_feedback",
+        "anomaly",
+        "incident_event",
+        "incident",
+        "model_version",
+        "sensitivity_label",
+        "monitor",
+        "validation_result",
+        "validation_run",
+        "rule_version",
+        "rule",
+        "sketch_blob",
+        "metric_value",
+        "metric_definition",
+        "schema_snapshot",
+        "column",
+        "asset",
+        "scan_job",
+        "job",
+        "source_credential_ref",
+        "source",
+        "user_role",
+        "role_permission",
+        "permission",
+        "role",
+        "user",
+        "organization",
     ]
     for table in tables:
         op.drop_table(table)

@@ -20,7 +20,11 @@ profiling_job_duration_seconds = Histogram(
 anomaly_detected_total = Counter("anomaly_detected_total", "Total anomalies detected", ["severity", "asset_type"])
 trust_score_current = Gauge("trust_score_current", "Current trust score for an asset", ["asset_id", "domain"])
 rule_execution_total = Counter("rule_execution_total", "Total rule executions", ["rule_type", "status"])
-active_connections = Gauge("active_connections", "HTTP requests currently being served")
+active_connections = Gauge("active_connections", "Open data source connections", ["connector_type"])
+http_requests_in_progress = Gauge("http_requests_in_progress", "HTTP requests currently being served")
+cache_hit_total = Counter("cache_hit_total", "Cache hits", ["namespace"])
+cache_miss_total = Counter("cache_miss_total", "Cache misses", ["namespace"])
+cache_eviction_total = Counter("cache_eviction_total", "Cache entries invalidated", ["namespace"])
 
 
 class MetricsMiddleware:
@@ -41,11 +45,11 @@ class MetricsMiddleware:
             await send(message)
 
         start = time.monotonic()
-        active_connections.inc()
+        http_requests_in_progress.inc()
         try:
             await self.app(scope, receive, capture_status)
         finally:
-            active_connections.dec()
+            http_requests_in_progress.dec()
             # Label by route template, never the raw path, to keep the number of series bounded.
             # Newer FastAPI keeps the prefixed template here; older versions put it on the route itself.
             context = scope.get("fastapi", {}).get("effective_route_context")

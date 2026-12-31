@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, select
@@ -10,6 +10,7 @@ from app.auth import require_permission
 from app.models.incident import Incident, IncidentEvent
 from app.schemas.common import CursorPage
 from app.schemas.incident import IncidentCreate, IncidentEventResponse, IncidentResponse, IncidentUpdate
+from app.services.event_bus import EventType, emit
 
 router = APIRouter()
 
@@ -54,7 +55,9 @@ async def list_incidents(
 
 
 @router.post("", response_model=IncidentResponse, status_code=201)
-async def create_incident(body: IncidentCreate, _auth=require_permission("incidents", "c"), db: AsyncSession = Depends(get_session)):
+async def create_incident(
+    body: IncidentCreate, _auth=require_permission("incidents", "c"), db: AsyncSession = Depends(get_session)
+):
     incident = Incident(
         org_id=_auth.org_id,
         title=body.title,
@@ -67,11 +70,19 @@ async def create_incident(body: IncidentCreate, _auth=require_permission("incide
     db.add(incident)
     await db.flush()
     await db.refresh(incident)
+    db.add(
+        IncidentEvent(
+            incident_id=incident.id, event_type="created", actor_id=_auth.id, payload={"severity": incident.severity}
+        )
+    )
+    emit(db, EventType.INCIDENT_CREATED, "incident", incident.id, incident.title, severity=incident.severity)
     return IncidentResponse.model_validate(incident)
 
 
 @router.get("/{incident_id}", response_model=IncidentResponse)
-async def get_incident(incident_id: uuid.UUID, user=require_permission("incidents", "r"), db: AsyncSession = Depends(get_session)):
+async def get_incident(
+    incident_id: uuid.UUID, user=require_permission("incidents", "r"), db: AsyncSession = Depends(get_session)
+):
     incident = await db.get(Incident, incident_id)
     if not incident:
         raise HTTPException(status_code=404, detail="Incident not found")
@@ -92,7 +103,23 @@ async def update_incident(
     update_data = body.model_dump(exclude_unset=True)
 
     if update_data.get("status") == "resolved" and incident.status != "resolved":
-        update_data["resolved_at"] = datetime.now(timezone.utc)
+        update_data["resolved_at"] = datetime.now(UTC)
+        emit(db, EventType.INCIDENT_RESOLVED, "incident", incident.id, incident.title, severity=incident.severity)
+
+    changes = {
+        field: {"from": str(getattr(incident, field)), "to": str(value)}
+        for field, value in update_data.items()
+        if field != "resolved_at" and getattr(incident, field) != value
+    }
+    if changes:
+        db.add(
+            IncidentEvent(
+                incident_id=incident.id,
+                actor_id=_auth.id,
+                payload=changes,
+                event_type="status_changed" if "status" in changes else "updated",
+            )
+        )
 
     for field, value in update_data.items():
         setattr(incident, field, value)
@@ -109,9 +136,7 @@ async def list_incident_events(
     db: AsyncSession = Depends(get_session),
 ):
     result = await db.execute(
-        select(IncidentEvent)
-        .where(IncidentEvent.incident_id == incident_id)
-        .order_by(IncidentEvent.created_at)
+        select(IncidentEvent).where(IncidentEvent.incident_id == incident_id).order_by(IncidentEvent.created_at)
     )
     return [IncidentEventResponse.model_validate(e) for e in result.scalars().all()]
 

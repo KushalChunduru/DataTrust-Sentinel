@@ -19,6 +19,8 @@ class ContractCreate(RequestModel):
     check_frequency_minutes: int = Field(15, ge=1)
     escalation_chain: dict | None = None
     is_active: bool = True
+    effective_from: datetime | None = None
+    effective_until: datetime | None = None
 
 
 class ContractUpdate(RequestModel):
@@ -31,6 +33,8 @@ class ContractUpdate(RequestModel):
     check_frequency_minutes: int | None = Field(None, ge=1)
     escalation_chain: dict | None = None
     is_active: bool | None = None
+    effective_from: datetime | None = None
+    effective_until: datetime | None = None
 
 
 class ContractResponse(ORMBase):
@@ -46,6 +50,9 @@ class ContractResponse(ORMBase):
     check_frequency_minutes: int
     escalation_chain: dict | None = None
     is_active: bool
+    effective_from: datetime | None = None
+    effective_until: datetime | None = None
+    compliant: bool | None = None  # outcome of the latest check; None before the first
     created_at: datetime
     updated_at: datetime
 
@@ -60,7 +67,13 @@ class ContractComplianceResponse(ORMBase):
     trust_score_ok: bool | None = None
     trust_score_actual: float | None = None
     trust_score_sla: float | None = None
-    error_budget_pct: float | None = None
+    completeness_ok: bool | None = None
+    completeness_actual: float | None = None
+    validity_ok: bool | None = None
+    validity_actual: float | None = None
+    error_budget_pct: float | None = None  # share of the budget still unspent
+    compliance_pct_30d: float = 100.0
+    history: list[dict] = []
     overall_compliant: bool
 
 

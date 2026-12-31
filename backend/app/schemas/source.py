@@ -1,8 +1,9 @@
 import uuid
 from datetime import datetime
 
-from pydantic import Field
+from pydantic import Field, field_serializer
 
+from app.logging_config import redact
 from app.schemas.common import ORMBase, RequestModel
 
 
@@ -32,3 +33,9 @@ class SourceResponse(ORMBase):
     last_scan_at: datetime | None
     created_at: datetime
     updated_at: datetime
+
+    @field_serializer("connection_params")
+    def _hide_secrets(self, value: dict) -> dict:
+        return redact({k: v for k, v in value.items() if k != "path"}) | (
+            {"path": value["path"]} if "path" in value else {}
+        )

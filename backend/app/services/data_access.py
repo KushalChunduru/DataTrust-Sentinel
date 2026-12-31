@@ -12,6 +12,7 @@ import sqlite3
 import time
 import uuid
 from abc import ABC, abstractmethod
+from datetime import UTC
 from pathlib import Path
 from typing import Any
 
@@ -19,11 +20,15 @@ import pandas as pd
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import settings
 from app.connectors.base import BudgetExceededError, ConnectionConfig, QueryBudget
+from app.metrics import active_connections
 from app.models.asset import Asset, SchemaSnapshot
 from app.models.job import Job, ScanJob
 from app.models.source import Source
+from app.services.incremental_profiler import merge_profiles
 from app.services.profiler import profile_dataframe
+from app.services.sampler import sample_for_profiling
 
 FILE_SUFFIXES = {".csv", ".tsv", ".parquet"}
 
@@ -36,18 +41,13 @@ class LiveSource(ABC):
         """Return (non-null values, values matching the regular expression)."""
 
     @abstractmethod
-    async def distinct_values(self, column: str, budget: QueryBudget) -> list[Any]:
-        ...
+    async def distinct_values(self, column: str, budget: QueryBudget) -> list[Any]: ...
 
     @abstractmethod
-    async def min_max(self, column: str, budget: QueryBudget) -> tuple[Any, Any]:
-        ...
+    async def min_max(self, column: str, budget: QueryBudget) -> tuple[Any, Any]: ...
 
     @abstractmethod
-    async def orphan_count(
-        self, column: str, target: "Asset", target_column: str, budget: QueryBudget
-    ) -> int:
-        ...
+    async def orphan_count(self, column: str, target: Asset, target_column: str, budget: QueryBudget) -> int: ...
 
     @abstractmethod
     async def run_select(self, query: str, budget: QueryBudget) -> pd.DataFrame:
@@ -65,7 +65,10 @@ def file_path_of(source: Source | None) -> Path | None:
     path = (source.connection_params or {}).get("path") if source else None
     if not path:
         return None
-    candidate = Path(path)
+    candidate = Path(path).resolve()
+    # connection_params is user input: only files the platform received as uploads are read.
+    if not candidate.is_relative_to(Path(settings.UPLOAD_DIR).resolve()):
+        return None
     if candidate.suffix.lower() in FILE_SUFFIXES and candidate.is_file():
         return candidate
     return None
@@ -146,14 +149,17 @@ class PostgresSource(LiveSource):
 
         self._connector = PostgreSQLConnector(ConnectionConfig(name="quality", type="postgresql"), raw_config)
         self.table = table
+        self._counted = False
 
     async def _fetch(self, query: str, budget: QueryBudget, *args: Any) -> list[Any]:
         pool = await self._connector._get_pool()
-        async with pool.acquire() as conn:
-            async with conn.transaction(readonly=True):
-                await conn.execute(f"SET LOCAL statement_timeout = {int(budget.max_seconds * 1000)}")
-                cursor = await conn.cursor(query, *args)
-                rows = await cursor.fetch(budget.max_rows + 1)
+        if not self._counted:
+            active_connections.labels("postgresql").inc()
+            self._counted = True
+        async with pool.acquire() as conn, conn.transaction(readonly=True):
+            await conn.execute(f"SET LOCAL statement_timeout = {int(budget.max_seconds * 1000)}")
+            cursor = await conn.cursor(query, *args)
+            rows = await cursor.fetch(budget.max_rows + 1)
         if len(rows) > budget.max_rows:
             raise BudgetExceededError("max_rows", budget.max_rows, len(rows))
         return rows
@@ -195,6 +201,9 @@ class PostgresSource(LiveSource):
 
     async def close(self) -> None:
         await self._connector.close()
+        if self._counted:
+            active_connections.labels("postgresql").dec()
+            self._counted = False
 
 
 async def get_live_source(db: AsyncSession, asset: Asset) -> LiveSource | None:
@@ -221,12 +230,69 @@ async def find_asset(db: AsyncSession, org_id: uuid.UUID, reference: str) -> Ass
     return result.scalars().first()
 
 
-async def profile_asset(db: AsyncSession, asset: Asset) -> dict[str, Any] | None:
-    """Profile the current data of a file-backed asset, or None if there is no file."""
-    path = file_path_of(await db.get(Source, asset.source_id))
-    if path is None:
+async def profile_asset(
+    db: AsyncSession, asset: Asset, previous: dict[str, Any] | None = None, incremental: bool = False
+) -> dict[str, Any] | None:
+    """Profile the asset's current data, or None if there is nothing this platform can read.
+
+    ``incremental`` profiles only the rows added since ``previous`` and merges the two.
+    """
+    source = await db.get(Source, asset.source_id)
+    if source is None:
         return None
-    return await asyncio.to_thread(lambda: profile_dataframe(read_file(path)))
+    path = file_path_of(source)
+    if path is not None:
+        frame = await asyncio.to_thread(read_file, path)
+        total = len(frame)
+    elif source.source_type in ("postgresql", "postgres") and (source.connection_params or {}).get("host"):
+        frame, total = await _read_postgres(source, asset)
+    else:
+        return None
+
+    mode = "full"
+    if incremental and previous and previous.get("row_count", 0) <= total == len(frame):
+        frame = frame.iloc[previous["row_count"] :]
+        mode = "incremental"
+
+    def run() -> dict[str, Any]:
+        sample, method = sample_for_profiling(
+            frame, settings.PROFILING_SAMPLE_THRESHOLD, settings.PROFILING_SAMPLE_SIZE
+        )
+        profile = profile_dataframe(sample)
+        sampled = method != "full" or (mode == "full" and len(sample) < total)
+        profile.update(mode="sampled" if sampled else mode, sampling_method=method, sample_size=len(sample))
+        if sampled:
+            _extrapolate(profile, total if mode == "full" else len(frame))
+        return profile
+
+    profile = await asyncio.to_thread(run)
+    if mode == "incremental":
+        profile = merge_profiles(previous, profile)
+    return profile
+
+
+def _extrapolate(profile: dict[str, Any], total: int) -> None:
+    """Scale counts measured on a sample up to the whole table."""
+    sample = profile["row_count"] or 1
+    profile["row_count"] = total
+    for column in profile["columns"]:
+        column["row_count"] = total
+        column["null_count"] = round(column["null_count"] * total / sample)
+
+
+async def _read_postgres(source: Source, asset: Asset) -> tuple[pd.DataFrame, int]:
+    live = PostgresSource(source.connection_params or {}, asset.fully_qualified_name)
+    size = settings.PROFILING_SAMPLE_SIZE
+    try:
+        table = quote_ident(asset.fully_qualified_name)
+        budget = QueryBudget(max_rows=size, max_seconds=60, read_only=True)
+        counted = await live.run_select(f"SELECT COUNT(*) AS n FROM {table}", budget)
+        total = int(counted["n"].iloc[0])
+        # A small table is read whole; a large one is sampled inside the database.
+        query = f"SELECT * FROM {table}" + (f" ORDER BY random() LIMIT {int(size)}" if total > size else "")
+        return await live.run_select(query, budget), total
+    finally:
+        await live.close()
 
 
 async def recent_snapshots(db: AsyncSession, asset_id: uuid.UUID, limit: int = 2) -> list[SchemaSnapshot]:
@@ -243,7 +309,7 @@ async def recent_snapshots(db: AsyncSession, asset_id: uuid.UUID, limit: int = 2
 async def save_snapshot(
     db: AsyncSession, org_id: uuid.UUID, asset: Asset, profile: dict[str, Any], schema_hash: str
 ) -> SchemaSnapshot:
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     job = Job(org_id=org_id, job_type="scan", status="completed")
     db.add(job)
@@ -256,7 +322,7 @@ async def save_snapshot(
         scan_job_id=scan.id,
         schema_hash=schema_hash,
         columns_json=profile,
-        captured_at=datetime.now(timezone.utc),
+        captured_at=datetime.now(UTC),
     )
     db.add(snapshot)
     await db.flush()

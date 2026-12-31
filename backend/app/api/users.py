@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import select, update
@@ -81,7 +81,7 @@ async def login(body: UserLogin, request: Request, db: AsyncSession = Depends(ge
         raise HTTPException(status_code=403, detail="Account is disabled")
 
     request.state.user_id, request.state.org_id = str(user.id), str(user.org_id)  # for the audit log
-    user.last_login_at = datetime.now(timezone.utc)
+    user.last_login_at = datetime.now(UTC)
     return await _issue_tokens(db, user)
 
 
@@ -97,7 +97,7 @@ async def refresh(body: RefreshRequest, db: AsyncSession = Depends(get_session))
         .where(
             RefreshToken.token_hash == hash_token(body.refresh_token),
             RefreshToken.revoked.is_(False),
-            RefreshToken.expires_at > datetime.now(timezone.utc),
+            RefreshToken.expires_at > datetime.now(UTC),
         )
         .values(revoked=True)
         .returning(RefreshToken.user_id)

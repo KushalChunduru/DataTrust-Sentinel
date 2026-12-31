@@ -1,4 +1,5 @@
 import uuid
+from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import delete, func, select
@@ -9,84 +10,75 @@ from app.api.pagination import apply_cursor
 from app.auth import require_permission
 from app.models.anomaly import Anomaly
 from app.models.asset import Asset
+from app.models.contract import DataContract, SLABreach
 from app.models.domain import Domain, DomainAsset
+from app.models.metric import MetricDefinition, MetricValue
 from app.models.rule import Rule
 from app.models.validation import ValidationResult
 from app.schemas.common import CursorPage
 from app.schemas.domain import (
     DimensionBreakdown,
+    DomainAssetSummary,
     DomainCreate,
     DomainDetailResponse,
     DomainHealthResponse,
     DomainResponse,
     DomainUpdate,
+    TrendPoint,
 )
+from app.services.cache import get_or_set
+from app.services.rule_engine import DIMENSION_MAP
 
 router = APIRouter()
 
-RULE_DIMENSIONS = {
-    "not_null": "completeness",
-    "unique": "uniqueness",
-    "range": "validity",
-    "pattern": "validity",
-    "cardinality": "validity",
-    "freshness": "timeliness",
-    "referential": "consistency",
-    "schema": "consistency",
-    "distribution": "accuracy",
-    "custom_sql": "accuracy",
-}
+TREND_DAYS = 30
+
+
+def _weighted_trust():
+    """Σ(criticality × trust) / Σ(criticality), on the 0-100 scale. Unscored assets are left out."""
+    return (
+        func.sum(Asset.criticality * Asset.quality_score)
+        / func.nullif(func.sum(Asset.criticality).filter(Asset.quality_score.is_not(None)), 0)
+        * 100
+    )
+
+
+def _rounded(value) -> float | None:
+    return None if value is None else round(float(value), 2)
 
 
 @router.get("", response_model=CursorPage[DomainResponse])
 async def list_domains(
     pagination: dict = Depends(cursor_params),
     db: AsyncSession = Depends(get_session),
-    _auth=require_permission("assets", "r"),
+    _auth=require_permission("domains", "r"),
 ):
-    org_id = _auth.org_id
-
-    query = (
-        select(
-            Domain,
-            func.count(DomainAsset.asset_id.distinct()).label("asset_count"),
-            func.avg(Asset.quality_score).label("trust_score"),
+    async def build() -> CursorPage[DomainResponse]:
+        query = (
+            select(
+                Domain,
+                func.count(DomainAsset.asset_id.distinct()).label("asset_count"),
+                _weighted_trust().label("trust_score"),
+            )
+            .outerjoin(DomainAsset, DomainAsset.domain_id == Domain.id)
+            .outerjoin(Asset, Asset.id == DomainAsset.asset_id)
+            .where(Domain.org_id == _auth.org_id)
+            .group_by(Domain.id)
         )
-        .outerjoin(DomainAsset, DomainAsset.domain_id == Domain.id)
-        .outerjoin(Asset, Asset.id == DomainAsset.asset_id)
-        .where(Domain.org_id == org_id)
-        .group_by(Domain.id)
-    )
-
-    query = await apply_cursor(db, query, Domain, Domain.created_at, pagination)
-    result = await db.execute(query)
-    rows = list(result.all())
-
-    has_more = len(rows) > pagination["limit"]
-    if has_more:
+        query = await apply_cursor(db, query, Domain, Domain.created_at, pagination)
+        rows = list((await db.execute(query)).all())
+        has_more = len(rows) > pagination["limit"]
         rows = rows[: pagination["limit"]]
 
-    items = []
-    for row in rows:
-        d = row[0]
-        items.append(DomainResponse(
-            id=d.id,
-            org_id=d.org_id,
-            name=d.name,
-            owner=d.owner,
-            description=d.description,
-            dimension_weights=d.dimension_weights,
-            created_at=d.created_at,
-            updated_at=d.updated_at,
-            trust_score=round(float(row.trust_score), 2) if row.trust_score is not None else None,
-            asset_count=row.asset_count,
-        ))
+        items = []
+        for row in rows:
+            item = DomainResponse.model_validate(row[0])
+            item.asset_count = row.asset_count
+            item.trust_score = _rounded(row.trust_score)
+            items.append(item)
+        return CursorPage(items=items, next_cursor=str(items[-1].id) if has_more else None, has_more=has_more)
 
-    return CursorPage(
-        items=items,
-        next_cursor=str(items[-1].id) if has_more and items else None,
-        has_more=has_more,
-    )
+    return await get_or_set("dashboard", f"domains:{_auth.org_id}:{pagination['cursor']}:{pagination['limit']}", build)
 
 
 async def _get_domain(db: AsyncSession, domain_id: uuid.UUID) -> Domain:
@@ -96,17 +88,22 @@ async def _get_domain(db: AsyncSession, domain_id: uuid.UUID) -> Domain:
     return domain
 
 
-async def _asset_ids(db: AsyncSession, domain_id: uuid.UUID) -> list[uuid.UUID]:
-    result = await db.execute(select(DomainAsset.asset_id).where(DomainAsset.domain_id == domain_id))
+async def _assets(db: AsyncSession, domain_id: uuid.UUID) -> list[Asset]:
+    result = await db.execute(
+        select(Asset)
+        .join(DomainAsset, DomainAsset.asset_id == Asset.id)
+        .where(DomainAsset.domain_id == domain_id)
+        .order_by(Asset.criticality.desc(), Asset.name)
+    )
     return list(result.scalars().all())
 
 
-async def _average_score(db: AsyncSession, asset_ids: list[uuid.UUID]) -> float | None:
-    if not asset_ids:
+def _domain_trust(assets: list[Asset]) -> float | None:
+    scored = [a for a in assets if a.quality_score is not None]
+    weight = sum(a.criticality for a in scored)
+    if not weight:
         return None
-    result = await db.execute(select(func.avg(Asset.quality_score)).where(Asset.id.in_(asset_ids)))
-    score = result.scalar()
-    return round(float(score), 2) if score is not None else None
+    return round(sum(a.criticality * a.quality_score for a in scored) / weight * 100, 2)
 
 
 async def _latest_rule_statuses(db: AsyncSession, asset_ids: list[uuid.UUID]) -> list[tuple[str, str | None]]:
@@ -125,6 +122,29 @@ async def _latest_rule_statuses(db: AsyncSession, asset_ids: list[uuid.UUID]) ->
         .where(Rule.asset_id.in_(asset_ids), Rule.enabled.is_(True))
     )
     return [(row.rule_type, row.status) for row in result.all()]
+
+
+async def _trend(db: AsyncSession, assets: list[Asset]) -> list[TrendPoint]:
+    """Daily criticality-weighted score over the last 30 days."""
+    if not assets:
+        return []
+    weights = {a.id: a.criticality for a in assets}
+    day = func.date_trunc("day", MetricValue.measured_at)
+    result = await db.execute(
+        select(MetricValue.asset_id, day.label("day"), func.avg(MetricValue.value).label("score"))
+        .join(MetricDefinition, MetricDefinition.id == MetricValue.metric_def_id)
+        .where(
+            MetricDefinition.name == "trust_score",
+            MetricValue.asset_id.in_(weights),
+            MetricValue.measured_at >= datetime.now(UTC) - timedelta(days=TREND_DAYS),
+        )
+        .group_by(MetricValue.asset_id, day)
+    )
+    totals: dict = {}
+    for row in result.all():
+        score, weight = totals.get(row.day.date(), (0.0, 0))
+        totals[row.day.date()] = (score + row.score * weights[row.asset_id], weight + weights[row.asset_id])
+    return [TrendPoint(date=d, trust_score=round(s / w, 2)) for d, (s, w) in sorted(totals.items())]
 
 
 async def _set_assets(db: AsyncSession, domain_id: uuid.UUID, asset_ids: list[uuid.UUID]) -> None:
@@ -146,11 +166,10 @@ async def _ensure_name_free(db: AsyncSession, name: str, domain_id: uuid.UUID | 
         raise HTTPException(status_code=409, detail="A domain with this name already exists")
 
 
-async def _to_response(db: AsyncSession, domain: Domain) -> DomainResponse:
-    asset_ids = await _asset_ids(db, domain.id)
+def _to_response(domain: Domain, assets: list[Asset]) -> DomainResponse:
     response = DomainResponse.model_validate(domain)
-    response.asset_count = len(asset_ids)
-    response.trust_score = await _average_score(db, asset_ids)
+    response.asset_count = len(assets)
+    response.trust_score = _domain_trust(assets)
     return response
 
 
@@ -158,32 +177,48 @@ async def _to_response(db: AsyncSession, domain: Domain) -> DomainResponse:
 async def get_domain(
     domain_id: uuid.UUID,
     db: AsyncSession = Depends(get_session),
-    _auth=require_permission("assets", "r"),
+    _auth=require_permission("domains", "r"),
 ):
     domain = await _get_domain(db, domain_id)
-    base = await _to_response(db, domain)
-    statuses = await _latest_rule_statuses(db, await _asset_ids(db, domain_id))
+    assets = await _assets(db, domain_id)
+    statuses = await _latest_rule_statuses(db, [a.id for a in assets])
 
     dimensions = []
     for name, weight in domain.dimension_weights.items():
-        results = [s for rule_type, s in statuses if RULE_DIMENSIONS.get(rule_type) == name and s]
-        passed = results.count("passed")
-        dimensions.append(DimensionBreakdown(
-            name=name,
-            weight=weight,
-            rules_evaluated=len(results),
-            rules_passed=passed,
-            score=round(100 * passed / len(results), 2) if results else None,
-        ))
+        results = [s for rule_type, s in statuses if DIMENSION_MAP.get(rule_type) == name and s in ("pass", "fail")]
+        passed = results.count("pass")
+        dimensions.append(
+            DimensionBreakdown(
+                name=name,
+                weight=weight,
+                rules_evaluated=len(results),
+                rules_passed=passed,
+                score=round(100 * passed / len(results), 2) if results else None,
+            )
+        )
 
-    return DomainDetailResponse(**base.model_dump(), dimensions=dimensions)
+    return DomainDetailResponse(
+        **_to_response(domain, assets).model_dump(),
+        dimensions=dimensions,
+        assets=[
+            DomainAssetSummary(
+                id=a.id,
+                name=a.name,
+                asset_type=a.asset_type,
+                criticality=a.criticality,
+                trust_score=None if a.quality_score is None else round(a.quality_score * 100, 2),
+            )
+            for a in assets
+        ],
+        trend=await _trend(db, assets),
+    )
 
 
 @router.post("", response_model=DomainResponse, status_code=201)
 async def create_domain(
     body: DomainCreate,
     db: AsyncSession = Depends(get_session),
-    _auth=require_permission("rules", "c"),
+    _auth=require_permission("domains", "c"),
 ):
     await _ensure_name_free(db, body.name)
     domain = Domain(
@@ -197,7 +232,7 @@ async def create_domain(
     await db.flush()
     await _set_assets(db, domain.id, body.asset_ids)
     await db.refresh(domain)
-    return await _to_response(db, domain)
+    return _to_response(domain, await _assets(db, domain.id))
 
 
 @router.put("/{domain_id}", response_model=DomainResponse)
@@ -205,7 +240,7 @@ async def update_domain(
     domain_id: uuid.UUID,
     body: DomainUpdate,
     db: AsyncSession = Depends(get_session),
-    _auth=require_permission("rules", "u"),
+    _auth=require_permission("domains", "u"),
 ):
     domain = await _get_domain(db, domain_id)
 
@@ -221,33 +256,54 @@ async def update_domain(
     if body.asset_ids is not None:
         await _set_assets(db, domain_id, body.asset_ids)
     await db.refresh(domain)
-    return await _to_response(db, domain)
+    return _to_response(domain, await _assets(db, domain_id))
+
+
+async def _slo_compliance(db: AsyncSession, asset_ids: list[uuid.UUID]) -> float | None:
+    """Share of the domain's active data contracts with no open breach."""
+    if not asset_ids:
+        return None
+    breached = (
+        select(SLABreach.id).where(SLABreach.contract_id == DataContract.id, SLABreach.resolved_at.is_(None)).exists()
+    )
+    row = (
+        await db.execute(
+            select(func.count(DataContract.id), func.count(DataContract.id).filter(~breached)).where(
+                DataContract.asset_id.in_(asset_ids), DataContract.is_active.is_(True)
+            )
+        )
+    ).one()
+    total, compliant = row
+    return round(100 * compliant / total, 2) if total else None
 
 
 @router.get("/{domain_id}/health", response_model=DomainHealthResponse)
 async def get_domain_health(
     domain_id: uuid.UUID,
     db: AsyncSession = Depends(get_session),
-    _auth=require_permission("assets", "r"),
+    _auth=require_permission("domains", "r"),
 ):
     domain = await _get_domain(db, domain_id)
-    asset_ids = await _asset_ids(db, domain_id)
+    assets = await _assets(db, domain_id)
+    asset_ids = [a.id for a in assets]
     statuses = await _latest_rule_statuses(db, asset_ids)
 
     active_anomalies = 0
     if asset_ids:
         result = await db.execute(
-            select(func.count()).select_from(Anomaly)
-            .where(Anomaly.asset_id.in_(asset_ids), Anomaly.status == "open")
+            select(func.count()).select_from(Anomaly).where(Anomaly.asset_id.in_(asset_ids), Anomaly.status == "open")
         )
         active_anomalies = result.scalar() or 0
 
+    scored = [a.quality_score for a in assets if a.quality_score is not None]
     return DomainHealthResponse(
         domain_id=domain.id,
         domain_name=domain.name,
-        asset_count=len(asset_ids),
-        passing_rules=sum(1 for _, status in statuses if status == "passed"),
+        asset_count=len(assets),
+        passing_rules=sum(1 for _, status in statuses if status == "pass"),
         total_rules=len(statuses),
         active_anomalies=active_anomalies,
-        avg_trust_score=await _average_score(db, asset_ids),
+        avg_trust_score=_rounded(sum(scored) / len(scored) * 100) if scored else None,
+        trust_score=_domain_trust(assets),
+        slo_compliance_pct=await _slo_compliance(db, asset_ids),
     )

@@ -16,3 +16,17 @@ class LineageEdge(Base, UUIDPrimaryKey):
     edge_type: Mapped[str] = mapped_column(String(20), nullable=False)
     job_facet: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+class LineageEvent(Base, UUIDPrimaryKey):
+    """Raw OpenLineage event, kept as received for the audit trail."""
+
+    __tablename__ = "lineage_event"
+
+    event_type: Mapped[str] = mapped_column(String(20), nullable=False)
+    event_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    run_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    job_namespace: Mapped[str] = mapped_column(String(500), nullable=False)
+    job_name: Mapped[str] = mapped_column(String(500), nullable=False)
+    payload: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)

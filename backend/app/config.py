@@ -1,6 +1,7 @@
 import secrets
+from typing import Literal
 
-from pydantic import model_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings
 
 
@@ -43,9 +44,38 @@ class Settings(BaseSettings):
 
     LOG_LEVEL: str = "INFO"
     MAX_UPLOAD_SIZE_MB: int = 100
-    PROFILING_SAMPLE_SIZE: int = 10000
+    PROFILING_SAMPLE_SIZE: int = Field(100_000, gt=0)
+    PROFILING_SAMPLE_THRESHOLD: int = Field(1_000_000, gt=0)
+    UPLOAD_DIR: str = "/tmp/datatrust_uploads"
+    ANOMALY_DETECTION_CONTAMINATION: float = Field(0.1, gt=0, le=0.5)
+    TRUST_SCORE_WEIGHTS: dict[str, float] = {}
+    DRIFT_REFERENCE: Literal["first", "previous", "rolling30"] = "first"
+    ALERT_DEDUP_SECONDS: int = Field(3600, ge=0)
+    LOG_FORMAT: Literal["json", "text"] = "json"
+    LOG_FILE: str = ""
 
     SECRET_KEY_IS_EPHEMERAL: bool = False
+
+    @field_validator("DATABASE_URL")
+    @classmethod
+    def _database_url(cls, value: str) -> str:
+        if not value.startswith("postgresql+asyncpg://"):
+            raise ValueError("DATABASE_URL must start with postgresql+asyncpg://")
+        return value
+
+    @field_validator("REDIS_URL")
+    @classmethod
+    def _redis_url(cls, value: str) -> str:
+        if not value.startswith(("redis://", "rediss://", "unix://")):
+            raise ValueError("REDIS_URL must be a redis:// URL")
+        return value
+
+    @field_validator("TRUST_SCORE_WEIGHTS")
+    @classmethod
+    def _weights(cls, value: dict[str, float]) -> dict[str, float]:
+        if value and abs(sum(value.values()) - 1.0) > 0.01:
+            raise ValueError("TRUST_SCORE_WEIGHTS must sum to 1.0")
+        return value
 
     @model_validator(mode="after")
     def _replace_insecure_secret(self):

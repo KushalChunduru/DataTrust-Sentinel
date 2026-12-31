@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from enum import Enum
+from enum import StrEnum
 
 import numpy as np
 from numpy.typing import NDArray
 
 
-class Severity(str, Enum):
+class Severity(StrEnum):
     NORMAL = "normal"
     WARNING = "warning"
     CRITICAL = "critical"

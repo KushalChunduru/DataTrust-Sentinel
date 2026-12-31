@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import json
@@ -12,7 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.webhook import Webhook, WebhookDelivery
-from app.services.event_bus import Event, EventType, subscribe
+from app.services.event_bus import Event
 
 logger = logging.getLogger(__name__)
 
@@ -24,7 +25,7 @@ def _sign_payload(payload_bytes: bytes, secret: str) -> str:
 
 
 async def deliver_webhook(webhook: Webhook, event: Event, db: AsyncSession) -> bool:
-    payload = event.to_dict()
+    payload = {**event.to_dict(), "data": event.payload, "webhook_id": str(webhook.id)}
     payload_bytes = json.dumps(payload, default=str).encode()
     signature = _sign_payload(payload_bytes, webhook.secret)
     headers = {
@@ -51,7 +52,6 @@ async def deliver_webhook(webhook: Webhook, event: Event, db: AsyncSession) -> b
             except httpx.HTTPError as exc:
                 error_msg = str(exc)
             if attempt < len(RETRY_DELAYS) - 1:
-                import asyncio
                 await asyncio.sleep(delay)
 
     delivery = WebhookDelivery(
@@ -72,10 +72,10 @@ async def dispatch_webhooks(event: Event, db: AsyncSession) -> None:
     result = await db.execute(
         select(Webhook).where(
             Webhook.enabled.is_(True),
+            Webhook.event_types.any(event.event_type.value),
         )
     )
     webhooks = list(result.scalars().all())
     for wh in webhooks:
-        if event.event_type.value in (wh.event_types or []):
-            await deliver_webhook(wh, event, db)
+        await deliver_webhook(wh, event, db)
     await db.flush()

@@ -1,16 +1,18 @@
 """Data Contract and SLA management endpoints."""
 
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import cursor_params, get_session
+from app.api.pagination import apply_cursor
 from app.auth import require_permission
 from app.models.asset import Asset
-from app.models.contract import DataContract, SLABreach
+from app.models.contract import DataContract, SLABreach, SLACheck
+from app.schemas.common import CursorPage
 from app.schemas.contract import (
     ContractComplianceResponse,
     ContractCreate,
@@ -18,7 +20,12 @@ from app.schemas.contract import (
     ContractUpdate,
     SLABreachResponse,
 )
-from app.schemas.common import CursorPage
+from app.services.data_contracts import (
+    WINDOW_DAYS,
+    budget_consumed_pct,
+    compliance_pct,
+    evaluate,
+)
 
 router = APIRouter()
 
@@ -31,31 +38,33 @@ async def list_contracts(
     _auth=require_permission("rules", "r"),
     db: AsyncSession = Depends(get_session),
 ):
-    query = select(DataContract).order_by(DataContract.created_at.desc())
+    query = select(DataContract).where(DataContract.org_id == _auth.org_id)
     if asset_id:
         query = query.where(DataContract.asset_id == asset_id)
     if is_active is not None:
         query = query.where(DataContract.is_active == is_active)
 
-    if pagination["cursor"]:
-        try:
-            cursor_id = uuid.UUID(pagination["cursor"])
-            cursor_obj = await db.get(DataContract, cursor_id)
-            if cursor_obj:
-                query = query.where(DataContract.created_at < cursor_obj.created_at)
-        except ValueError:
-            pass
-
-    query = query.limit(pagination["limit"] + 1)
-    result = await db.execute(query)
-    items = list(result.scalars().all())
-
+    query = await apply_cursor(db, query, DataContract, DataContract.created_at, pagination)
+    items = list((await db.execute(query)).scalars().all())
     has_more = len(items) > pagination["limit"]
-    if has_more:
-        items = items[: pagination["limit"]]
+    items = items[: pagination["limit"]]
+
+    latest = dict(
+        (
+            await db.execute(
+                select(SLACheck.contract_id, SLACheck.compliant)
+                .where(SLACheck.contract_id.in_([c.id for c in items]))
+                .distinct(SLACheck.contract_id)
+                .order_by(SLACheck.contract_id, SLACheck.checked_at.desc())
+            )
+        ).all()
+    )
+    responses = [ContractResponse.model_validate(c) for c in items]
+    for response in responses:
+        response.compliant = latest.get(response.id)
 
     return CursorPage(
-        items=[ContractResponse.model_validate(c) for c in items],
+        items=responses,
         next_cursor=str(items[-1].id) if has_more and items else None,
         has_more=has_more,
     )
@@ -126,41 +135,47 @@ async def check_compliance(
     if not asset:
         raise HTTPException(status_code=404, detail="Associated asset not found")
 
-    now = datetime.now(timezone.utc)
-    freshness_ok = None
-    freshness_hours_actual = None
-    if contract.sla_freshness_hours and hasattr(asset, "last_profiled_at") and asset.last_profiled_at:
-        delta = now - asset.last_profiled_at.replace(tzinfo=timezone.utc)
-        freshness_hours_actual = delta.total_seconds() / 3600
-        freshness_ok = freshness_hours_actual <= contract.sla_freshness_hours
+    results = await evaluate(db, contract, asset)
+    compliance = await compliance_pct(db, contract.id)
+    history = (
+        (
+            await db.execute(
+                select(SLACheck)
+                .where(
+                    SLACheck.contract_id == contract.id,
+                    SLACheck.checked_at >= datetime.now(UTC) - timedelta(days=WINDOW_DAYS),
+                )
+                .order_by(SLACheck.checked_at.desc())
+                .limit(500)
+            )
+        )
+        .scalars()
+        .all()
+    )
 
-    trust_score_ok = None
-    trust_score_actual = None
-    if contract.sla_trust_score_min and hasattr(asset, "trust_score"):
-        trust_score_actual = float(asset.trust_score) if asset.trust_score else 0.0
-        trust_score_ok = trust_score_actual >= contract.sla_trust_score_min
-
-    # Error budget: % of SLA checks that passed in rolling window
-    breach_query = select(SLABreach).where(SLABreach.contract_id == contract_id)
-    breach_result = await db.execute(breach_query)
-    total_breaches = len(list(breach_result.scalars().all()))
-    error_budget_pct = max(0.0, 100.0 - (total_breaches * 2.0)) if total_breaches else 100.0
-
-    checks = [c for c in [freshness_ok, trust_score_ok] if c is not None]
-    overall = all(checks) if checks else True
+    def value(name: str, key: str):
+        return results.get(name, {}).get(key)
 
     return ContractComplianceResponse(
         contract_id=contract.id,
         asset_id=contract.asset_id,
         contract_name=contract.name,
-        freshness_ok=freshness_ok,
-        freshness_hours_actual=freshness_hours_actual,
+        freshness_ok=value("freshness", "ok"),
+        freshness_hours_actual=value("freshness", "actual"),
         freshness_hours_sla=contract.sla_freshness_hours,
-        trust_score_ok=trust_score_ok,
-        trust_score_actual=trust_score_actual,
+        completeness_ok=value("completeness", "ok"),
+        completeness_actual=value("completeness", "actual"),
+        validity_ok=value("validity", "ok"),
+        validity_actual=value("validity", "actual"),
+        trust_score_ok=value("trust_score", "ok"),
+        trust_score_actual=value("trust_score", "actual"),
         trust_score_sla=contract.sla_trust_score_min,
-        error_budget_pct=error_budget_pct,
-        overall_compliant=overall,
+        error_budget_pct=round(100 - budget_consumed_pct(compliance), 2),
+        compliance_pct_30d=compliance,
+        history=[
+            {"checked_at": h.checked_at.isoformat(), "compliant": h.compliant, "results": h.results} for h in history
+        ],
+        overall_compliant=all(r["ok"] for r in results.values()),
     )
 
 
@@ -175,11 +190,7 @@ async def list_breaches(
     if not contract:
         raise HTTPException(status_code=404, detail="Contract not found")
 
-    query = (
-        select(SLABreach)
-        .where(SLABreach.contract_id == contract_id)
-        .order_by(SLABreach.detected_at.desc())
-    )
+    query = select(SLABreach).where(SLABreach.contract_id == contract_id).order_by(SLABreach.detected_at.desc())
 
     if pagination["cursor"]:
         try:

@@ -4,7 +4,8 @@ import json
 import logging
 import re
 from contextvars import ContextVar
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+from logging.handlers import RotatingFileHandler
 
 from app.config import settings
 
@@ -19,6 +20,8 @@ SENSITIVE_TEXT = re.compile(
     re.IGNORECASE,
 )
 REDACTED = "***REDACTED***"
+LOG_FILE_BYTES = 100 * 1024 * 1024
+LOG_FILE_COUNT = 10
 
 _STANDARD_ATTRS = set(vars(logging.makeLogRecord({}))) | {"message", "taskName", "color_message"}
 
@@ -40,7 +43,7 @@ def redact(obj):
 class JSONFormatter(logging.Formatter):
     def format(self, record: logging.LogRecord) -> str:
         entry = {
-            "timestamp": datetime.fromtimestamp(record.created, timezone.utc).isoformat(),
+            "timestamp": datetime.fromtimestamp(record.created, UTC).isoformat(),
             "level": record.levelname,
             "logger": record.name,
             "message": redact_text(record.getMessage()),
@@ -59,13 +62,32 @@ class JSONFormatter(logging.Formatter):
         return json.dumps(entry, default=str)
 
 
+class TextFormatter(logging.Formatter):
+    """Human-readable output for local work, with the same redaction."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        return redact_text(super().format(record))
+
+
 def configure_logging():
-    handler = logging.StreamHandler()
-    handler.setFormatter(JSONFormatter())
+    handlers: list[logging.Handler] = [logging.StreamHandler()]
+    if settings.LOG_FILE:
+        handlers.append(
+            RotatingFileHandler(
+                settings.LOG_FILE, maxBytes=LOG_FILE_BYTES, backupCount=LOG_FILE_COUNT, encoding="utf-8"
+            )
+        )
+    formatter = (
+        JSONFormatter()
+        if settings.LOG_FORMAT == "json"
+        else TextFormatter("%(asctime)s %(levelname)s %(name)s %(message)s")
+    )
 
     root = logging.getLogger()
     root.handlers.clear()
-    root.addHandler(handler)
+    for handler in handlers:
+        handler.setFormatter(formatter)
+        root.addHandler(handler)
     root.setLevel(getattr(logging, settings.LOG_LEVEL.upper(), logging.INFO))
 
     for name in ("uvicorn", "uvicorn.error"):

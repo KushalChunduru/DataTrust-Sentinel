@@ -7,13 +7,12 @@ from typing import Any
 
 import pandas as pd
 
-from .base import BaseConnector, BudgetExceededError, ConnectionConfig, QueryBudget
+from .base import BaseConnector, ConnectionConfig, QueryBudget
 
 logger = logging.getLogger(__name__)
 
 
 class S3ParquetConnector(BaseConnector):
-
     def __init__(self, config: ConnectionConfig, raw_config: dict[str, Any]) -> None:
         super().__init__(config)
         self._raw = raw_config
@@ -55,12 +54,14 @@ class S3ParquetConnector(BaseConnector):
                 df = await self.get_sample(table, limit=1)
                 cols = []
                 for i, (col, dtype) in enumerate(df.dtypes.items()):
-                    cols.append({
-                        "column_name": col,
-                        "data_type": str(dtype),
-                        "is_nullable": True,
-                        "ordinal_position": i,
-                    })
+                    cols.append(
+                        {
+                            "column_name": col,
+                            "data_type": str(dtype),
+                            "is_nullable": True,
+                            "ordinal_position": i,
+                        }
+                    )
                 schema[table] = cols
             except Exception as e:
                 logger.warning("Failed to read schema for %s: %s", table, e)
@@ -84,21 +85,14 @@ class S3ParquetConnector(BaseConnector):
         df = await self._read_file(table, columns=[])
         return len(df)
 
-    async def get_sample(
-        self, table: str, limit: int = 100, budget: QueryBudget | None = None
-    ) -> pd.DataFrame:
+    async def get_sample(self, table: str, limit: int = 100, budget: QueryBudget | None = None) -> pd.DataFrame:
         budget = budget or QueryBudget()
         effective_limit = min(limit, budget.max_rows)
         df = await self._read_file(table)
         return df.head(effective_limit)
 
-    async def execute_query(
-        self, query: str, budget: QueryBudget | None = None
-    ) -> pd.DataFrame:
-        raise NotImplementedError(
-            "S3 connector does not support SQL queries. "
-            "Use get_sample() to read files."
-        )
+    async def execute_query(self, query: str, budget: QueryBudget | None = None) -> pd.DataFrame:
+        raise NotImplementedError("S3 connector does not support SQL queries. Use get_sample() to read files.")
 
     async def get_profiling_metrics(self, table: str) -> dict:
         df = await self._read_file(table)
@@ -111,18 +105,18 @@ class S3ParquetConnector(BaseConnector):
                 "distinct_count": int(df[col].nunique()),
             }
             if pd.api.types.is_numeric_dtype(df[col]):
-                col_metrics.update({
-                    "mean": float(df[col].mean()) if not df[col].isna().all() else None,
-                    "stddev": float(df[col].std()) if not df[col].isna().all() else None,
-                    "min": str(df[col].min()) if not df[col].isna().all() else None,
-                    "max": str(df[col].max()) if not df[col].isna().all() else None,
-                })
+                col_metrics.update(
+                    {
+                        "mean": float(df[col].mean()) if not df[col].isna().all() else None,
+                        "stddev": float(df[col].std()) if not df[col].isna().all() else None,
+                        "min": str(df[col].min()) if not df[col].isna().all() else None,
+                        "max": str(df[col].max()) if not df[col].isna().all() else None,
+                    }
+                )
             metrics["columns"][col] = col_metrics
         return metrics
 
-    async def _read_file(
-        self, key: str, columns: list[str] | None = None
-    ) -> pd.DataFrame:
+    async def _read_file(self, key: str, columns: list[str] | None = None) -> pd.DataFrame:
         import io
 
         s3 = self._get_s3()

@@ -47,11 +47,13 @@ def start_detection_run(
             **(tags or {}),
         },
     )
-    mlflow.log_params({
-        "dataset_name": dataset_name,
-        "model_name": model_name,
-        **{f"model_{k}": str(v) for k, v in model_params.items()},
-    })
+    mlflow.log_params(
+        {
+            "dataset_name": dataset_name,
+            "model_name": model_name,
+            **{f"model_{k}": str(v) for k, v in model_params.items()},
+        }
+    )
     return run.info.run_id
 
 
@@ -143,3 +145,22 @@ def log_full_detection(
 
     end_detection_run(run_id)
     return run_id
+
+
+def log_retune(asset_id: str, params: dict) -> None:
+    """Record a retraining decision when MLflow is installed; do nothing otherwise."""
+    mlflow = _get_mlflow()
+    if mlflow is None:
+        return
+    try:
+        with mlflow.start_run(run_name=f"retune-{asset_id}"):
+            mlflow.log_params({"asset_id": asset_id, "contamination": params["new_contamination"]})
+            mlflow.log_metrics(
+                {
+                    "precision": params["precision"],
+                    "fpr": params["fpr"],
+                    "previous_contamination": params["current_contamination"],
+                }
+            )
+    except Exception:
+        logger.warning("MLflow logging failed", exc_info=True)

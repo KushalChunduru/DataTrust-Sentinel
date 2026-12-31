@@ -18,9 +18,13 @@ class Monitor(Base, UUIDPrimaryKey):
     cron_expression: Mapped[str] = mapped_column(String(100), nullable=False)
     monitor_type: Mapped[str] = mapped_column(String(20), nullable=False)
     configuration: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default="{}")
-    alert_channel_ids: Mapped[list[uuid.UUID]] = mapped_column(ARRAY(UUID(as_uuid=True)), nullable=False, server_default="{}")
+    alert_channel_ids: Mapped[list[uuid.UUID]] = mapped_column(
+        ARRAY(UUID(as_uuid=True)), nullable=False, server_default="{}"
+    )
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="true")
     last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     next_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )

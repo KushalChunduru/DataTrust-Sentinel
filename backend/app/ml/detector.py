@@ -50,8 +50,9 @@ class AnomalyDetector:
     auto-selects the best model for detection.
     """
 
-    def __init__(self, model_override: ModelChoice | None = None) -> None:
+    def __init__(self, model_override: ModelChoice | None = None, contamination: float = 0.1) -> None:
         self._model_override = model_override
+        self._contamination = contamination
 
     def detect(
         self,
@@ -111,9 +112,7 @@ class AnomalyDetector:
             return self._run_ensemble(metrics, timestamps, profiling_runs)
         raise ValueError(f"Unknown model: {model}")
 
-    def _run_zscore(
-        self, metrics: dict[str, NDArray[np.float64]]
-    ) -> dict[str, AnomalyResult]:
+    def _run_zscore(self, metrics: dict[str, NDArray[np.float64]]) -> dict[str, AnomalyResult]:
         results = {}
         for name, values in metrics.items():
             try:
@@ -124,9 +123,7 @@ class AnomalyDetector:
                 logger.warning("Z-score failed for %s: %s", name, e)
         return results
 
-    def _run_iqr(
-        self, metrics: dict[str, NDArray[np.float64]]
-    ) -> dict[str, AnomalyResult]:
+    def _run_iqr(self, metrics: dict[str, NDArray[np.float64]]) -> dict[str, AnomalyResult]:
         results = {}
         for name, values in metrics.items():
             try:
@@ -161,9 +158,7 @@ class AnomalyDetector:
                     pass
         return results
 
-    def _run_stl(
-        self, metrics: dict[str, NDArray[np.float64]]
-    ) -> dict[str, AnomalyResult]:
+    def _run_stl(self, metrics: dict[str, NDArray[np.float64]]) -> dict[str, AnomalyResult]:
         results = {}
         for name, values in metrics.items():
             try:
@@ -187,7 +182,7 @@ class AnomalyDetector:
     ) -> dict[str, AnomalyResult]:
         if profiling_runs is not None and len(profiling_runs) >= 2:
             features = engineer_features(profiling_runs)
-            detector = IsolationForestDetector()
+            detector = IsolationForestDetector(contamination=self._contamination)
             detector.fit(features)
             return {"multivariate": detector.detect(features)}
         # fall back to per-metric Z-score

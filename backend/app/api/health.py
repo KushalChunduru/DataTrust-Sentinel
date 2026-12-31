@@ -1,7 +1,7 @@
 import asyncio
 import logging
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Request, Response
 from sqlalchemy import text
@@ -20,7 +20,7 @@ _start_time = time.monotonic()
 async def health():
     return {
         "status": "ok",
-        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "timestamp": datetime.now(UTC).isoformat(),
         "service": "datatrust-sentinel-api",
         "version": VERSION,
     }
@@ -50,6 +50,15 @@ async def readiness(request: Request, response: Response):
         checks["redis"] = "error"
 
     checks["scheduler"] = "ok" if scheduler.running else "not_running"
+
+    if getattr(request.app.state, "shutting_down", False):
+        response.status_code = 503
+        return {
+            "status": "shutting_down",
+            "checks": checks,
+            "version": VERSION,
+            "uptime_seconds": round(time.monotonic() - _start_time, 1),
+        }
 
     if checks["db"] != "ok":
         status = "unhealthy"
