@@ -101,3 +101,27 @@ async def test_anomaly_is_detected_after_a_row_count_collapse(client, admin):
     assert ack.status_code == 200, ack.text
     performance = (await client.get("/api/v1/ml/performance", headers=admin)).json()
     assert performance["true_positives"] == 1
+
+
+async def test_shifted_values_are_stored_as_drift(client, admin, db):
+    from sqlalchemy import text
+
+    uploaded = await _upload(client, admin, _csv(400), "payments.csv")
+    asset_id = uploaded["asset_id"]
+    source = (await client.get(f"/api/v1/sources/{uploaded['source_id']}", headers=admin)).json()
+    path = source["connection_params"]["path"]
+    await client.post("/api/v1/profiling/runs", headers=admin, params={"asset_id": asset_id})
+    frame = pd.read_csv(path)
+    frame.assign(amount=frame["amount"] + 500).to_csv(path, index=False)
+    await client.post("/api/v1/profiling/runs", headers=admin, params={"asset_id": asset_id})
+
+    stored = await db.execute(
+        text(
+            "SELECT max(v.value) FROM metric_value v JOIN metric_definition d ON d.id = v.metric_def_id "
+            "WHERE d.name = 'drift_psi' AND v.asset_id = :asset"
+        ),
+        {"asset": asset_id},
+    )
+    assert stored.scalar_one() > 0.25
+    drift = (await client.get(f"/api/v1/assets/{asset_id}/drift", headers=admin)).json()
+    assert "amount" in str(drift)
