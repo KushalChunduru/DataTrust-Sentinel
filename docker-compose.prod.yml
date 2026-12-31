@@ -64,6 +64,9 @@ services:
       dockerfile: Dockerfile
     command: alembic upgrade head
     environment:
+      # Set DTS_SEED_DEMO_DATA=true to load the demonstration data set on first start.
+      DTS_SEED_DEMO_DATA: ${DTS_SEED_DEMO_DATA:-false}
+      DTS_SEED_PASSWORD: ${DTS_SEED_PASSWORD:-}
       DTS_DATABASE_URL: postgresql+asyncpg://datatrust:${DTS_DB_PASSWORD:-datatrust}@postgres:5432/datatrust
     depends_on:
       postgres:

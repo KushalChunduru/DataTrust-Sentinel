@@ -43,10 +43,30 @@ def head_sample(df: pd.DataFrame, size: int = DEFAULT_SAMPLE_SIZE) -> pd.DataFra
     return df.head(size)
 
 
+def date_stratum(df: pd.DataFrame) -> pd.Series | None:
+    """Month of the first date column, to stratify on, or None if there is no usable one."""
+    for name in df.columns:
+        series = df[name]
+        if not pd.api.types.is_datetime64_any_dtype(series):
+            if not str(name).lower().endswith(("_at", "_date", "date")) or pd.api.types.is_numeric_dtype(series):
+                continue
+            series = pd.to_datetime(series, errors="coerce", utc=True, format="ISO8601")
+            if series.notna().mean() < 0.9:
+                continue
+        months = series.dt.year * 100 + series.dt.month
+        if 1 < months.nunique() <= 240:
+            return months
+    return None
+
+
 def sample_for_profiling(
     df: pd.DataFrame, threshold: int = LARGE_TABLE_ROWS, size: int = DEFAULT_SAMPLE_SIZE
 ) -> tuple[pd.DataFrame, str]:
     """Return the frame to profile and the method that produced it."""
     if len(df) <= threshold:
         return df, "full"
+    months = date_stratum(df)
+    if months is not None:
+        sample = stratified_sample(df.assign(_stratum=months), "_stratum", size)
+        return sample.drop(columns="_stratum"), "stratified"
     return df.sample(n=size, random_state=42), "reservoir"

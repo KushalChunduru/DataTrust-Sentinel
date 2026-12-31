@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.ml.mlflow_tracking import log_retune
 from app.models.anomaly import Anomaly, AnomalyFeedback
 from app.models.ml import ModelVersion
-from app.services.anomaly_service import contamination_for
+from app.services.anomaly_service import contamination_for, injected_recall
 
 logger = logging.getLogger(__name__)
 
@@ -35,10 +35,18 @@ async def get_model_performance(db: AsyncSession, asset_id: str | None = None) -
     precision = tp / total if total > 0 else None
     fpr = fp / total if total > 0 else None
 
+    per_asset = await _per_asset(db, asset_id)
+    # Feedback only covers anomalies that were raised, so misses are measured with injected ones.
+    targets = [asset_id] if asset_id else [a["asset_id"] for a in per_asset[:20]]
+    measured = {str(t): await injected_recall(db, uuid.UUID(str(t))) for t in targets}
+    for entry in per_asset:
+        entry["recall"] = measured.get(entry["asset_id"], {}).get("recall")
+    injected = sum(m["injected"] for m in measured.values())
+
     return {
-        "per_asset": await _per_asset(db, asset_id),
+        "per_asset": per_asset,
         "trend": await _trend(db, asset_id),
-        "recall": None,  # needs known anomalies that were missed; feedback only covers raised ones
+        "recall": round(sum(m["detected"] for m in measured.values()) / injected, 4) if injected else None,
         "true_positives": tp,
         "false_positives": fp,
         "total_feedback": total,

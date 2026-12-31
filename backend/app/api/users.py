@@ -139,14 +139,14 @@ async def get_me(user: CurrentUser):
     return _profile(user)
 
 
-@router.get("", response_model=list[UserProfile])
+@router.get("", tags=["Admin"], response_model=list[UserProfile])
 async def list_users(_auth=require_permission("users", "r"), db: AsyncSession = Depends(get_session)):
     """List users (admin)."""
     result = await db.execute(select(User).where(User.org_id == _auth.org_id).order_by(User.created_at))
     return [_profile(u) for u in result.scalars().all()]
 
 
-@router.put("/{user_id}/role", response_model=UserProfile)
+@router.put("/{user_id}/role", tags=["Admin"], response_model=UserProfile)
 async def assign_role(
     user_id: uuid.UUID,
     body: RoleAssignment,

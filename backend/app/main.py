@@ -4,6 +4,7 @@ import asyncio
 import logging
 import signal
 from contextlib import asynccontextmanager
+from types import SimpleNamespace
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -35,6 +36,8 @@ WARM_ASSETS = 20
 
 async def warm_cache() -> None:
     """Compute trust scores of the most critical assets before anyone asks."""
+    from app.api.deps import get_default_org_id
+    from app.api.domains import list_domains
     from app.api.trust_scores import build_trust_score
 
     try:
@@ -46,6 +49,9 @@ async def warm_cache() -> None:
             )
             for asset in assets:
                 await get_or_set("trust_scores", str(asset.id), lambda a=asset: build_trust_score(db, a))
+            # The dashboard's first page of domains, under the same key the endpoint reads.
+            user = SimpleNamespace(org_id=get_default_org_id())
+            await list_domains(pagination={"cursor": None, "limit": 50}, db=db, _auth=user)
     except Exception:
         logger.warning("Cache warming skipped", exc_info=True)
 

@@ -81,6 +81,13 @@ def budget_consumed_pct(compliance: float) -> float:
     return round(min(100.0, (100 - compliance) / (100 - COMPLIANCE_TARGET_PCT) * 100), 2)
 
 
+def _escalation(contract: DataContract) -> str:
+    if not contract.escalation_chain:
+        return ""
+    steps = "; ".join(f"{step}: {who}" for step, who in contract.escalation_chain.items())
+    return f". Escalation: {steps}"
+
+
 async def check_contract(db: AsyncSession, contract: DataContract) -> int:
     """Evaluate one contract and return the number of new breaches."""
     asset = await db.get(Asset, contract.asset_id)
@@ -117,7 +124,7 @@ async def check_contract(db: AsyncSession, contract: DataContract) -> int:
             org_id=contract.org_id,
             title=f"SLA breach: {contract.name} ({breach_type})"[:500],
             description=f"{asset.name}: {breach_type} is {result['actual']}, the contract requires "
-            f"{result['threshold']}. Owner: {contract.owner}",
+            f"{result['threshold']}. Owner: {contract.owner}{_escalation(contract)}",
             severity=severity,
             linked_asset_ids=[asset.id],
         )
@@ -141,6 +148,7 @@ async def check_contract(db: AsyncSession, contract: DataContract) -> int:
             severity=severity,
             asset_name=asset.name,
             org_id=str(contract.org_id),
+            escalation_chain=contract.escalation_chain,
         )
         created += 1
 

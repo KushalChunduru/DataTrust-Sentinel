@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import uuid
 
 from app.database import async_session_factory
@@ -9,7 +10,21 @@ from app.services.alert_dispatcher import dispatch_alert
 from app.services.event_bus import Event, EventType, subscribe
 from app.services.webhook import dispatch_webhooks
 
+event_log = logging.getLogger("app.events")
+
 ALERTING = [EventType.ANOMALY_DETECTED, EventType.INCIDENT_CREATED, EventType.SCHEMA_CHANGED]
+
+
+async def _record(event: Event) -> None:
+    """Every platform event goes to the structured log, under its own logger."""
+    payload = event.payload
+    event_log.info(
+        "%s %s %s: %s",
+        event.event_type.value,
+        payload.get("resource_type"),
+        payload.get("resource_id"),
+        payload.get("summary"),
+    )
 
 
 async def _alert(event: Event) -> None:
@@ -37,5 +52,6 @@ async def _webhooks(event: Event) -> None:
 
 
 def register_subscribers() -> None:
+    subscribe(list(EventType), _record)
     subscribe(ALERTING, _alert)
     subscribe(list(EventType), _webhooks)

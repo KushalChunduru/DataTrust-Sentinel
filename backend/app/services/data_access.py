@@ -12,7 +12,7 @@ import sqlite3
 import time
 import uuid
 from abc import ABC, abstractmethod
-from datetime import UTC
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -241,6 +241,10 @@ async def profile_asset(
     if source is None:
         return None
     path = file_path_of(source)
+    if incremental and previous and path is None and source.source_type in ("postgresql", "postgres"):
+        merged = await _profile_changes(source, asset, previous)
+        if merged is not None:
+            return merged
     if path is not None:
         frame = await asyncio.to_thread(read_file, path)
         total = len(frame)
@@ -269,6 +273,56 @@ async def profile_asset(
     if mode == "incremental":
         profile = merge_profiles(previous, profile)
     return profile
+
+
+def _watermark(previous: dict[str, Any]) -> tuple[str, Any] | None:
+    """How to find the rows that arrived since ``previous``: a WHERE clause and its argument."""
+    columns = {c["column_name"]: c for c in previous.get("columns", [])}
+    if "updated_at" in columns and previous.get("profiled_at"):
+        return '"updated_at" > $1::timestamptz', datetime.fromisoformat(previous["profiled_at"])
+    key = columns.get("id")
+    if key and key.get("logical_type") in ("bigint", "integer") and key.get("max") is not None:
+        return '"id" > $1::bigint', int(key["max"])
+    return None
+
+
+async def _profile_changes(source: Source, asset: Asset, previous: dict[str, Any]) -> dict[str, Any] | None:
+    """Merge the statistics of new rows into the previous profile; None means a full scan is needed."""
+    mark = _watermark(previous)
+    if mark is None:
+        return None
+    clause, since = mark
+    live = PostgresSource(source.connection_params or {}, asset.fully_qualified_name)
+    size = settings.PROFILING_SAMPLE_SIZE
+    try:
+        table = quote_ident(asset.fully_qualified_name)
+        budget = QueryBudget(max_rows=size, max_seconds=60, read_only=True)
+        total = int((await live._fetch(f"SELECT COUNT(*) AS n FROM {table}", budget))[0]["n"])
+        rows = await live._fetch(
+            f"SELECT * FROM {table} WHERE {clause} LIMIT {int(size) + 1}", _one_more(budget), since
+        )
+    finally:
+        await live.close()
+    if total < previous.get("row_count", 0) or len(rows) > size:
+        return None  # rows were deleted, or too much changed to merge: start again
+
+    profiled_at = datetime.now(UTC).isoformat()
+    if not rows:
+        return {**previous, "row_count": total, "mode": "incremental", "sample_size": 0, "profiled_at": profiled_at}
+    changes = profile_dataframe(pd.DataFrame([dict(r) for r in rows]))
+    profile = merge_profiles(previous, changes)
+    # Changed rows were counted before, so the table's own count is the truth.
+    profile.update(row_count=total, sampling_method="watermark", sample_size=len(rows), profiled_at=profiled_at)
+    for column in profile["columns"]:
+        column["row_count"] = total
+        column["null_count"] = min(column.get("null_count", 0), total)
+        column["null_pct"] = round(column["null_count"] / max(total, 1) * 100, 2)
+    return profile
+
+
+def _one_more(budget: QueryBudget) -> QueryBudget:
+    """Room for the extra row that shows a result was cut off."""
+    return QueryBudget(max_rows=budget.max_rows + 1, max_seconds=budget.max_seconds, read_only=True)
 
 
 def _extrapolate(profile: dict[str, Any], total: int) -> None:
@@ -309,8 +363,6 @@ async def recent_snapshots(db: AsyncSession, asset_id: uuid.UUID, limit: int = 2
 async def save_snapshot(
     db: AsyncSession, org_id: uuid.UUID, asset: Asset, profile: dict[str, Any], schema_hash: str
 ) -> SchemaSnapshot:
-    from datetime import datetime
-
     job = Job(org_id=org_id, job_type="scan", status="completed")
     db.add(job)
     await db.flush()

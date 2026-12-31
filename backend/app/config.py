@@ -1,8 +1,12 @@
 import secrets
 from typing import Literal
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import AliasChoices, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings
+
+
+def _env(*names: str) -> AliasChoices:
+    return AliasChoices(*(f"DTS_{name}" for name in names))
 
 
 class Settings(BaseSettings):
@@ -14,9 +18,13 @@ class Settings(BaseSettings):
     REDIS_URL: str = "redis://localhost:6379/0"
 
     SECRET_KEY: str = "change-me-in-production"
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = 15
-    REFRESH_TOKEN_EXPIRE_DAYS: int = 7
-    ALGORITHM: str = "HS256"
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = Field(
+        15, gt=0, validation_alias=_env("JWT_ACCESS_TOKEN_EXPIRE_MINUTES", "ACCESS_TOKEN_EXPIRE_MINUTES")
+    )
+    REFRESH_TOKEN_EXPIRE_DAYS: int = Field(
+        7, gt=0, validation_alias=_env("JWT_REFRESH_TOKEN_EXPIRE_DAYS", "REFRESH_TOKEN_EXPIRE_DAYS")
+    )
+    ALGORITHM: Literal["HS256", "HS384", "HS512"] = Field("HS256", validation_alias=_env("JWT_ALGORITHM", "ALGORITHM"))
     BCRYPT_ROUNDS: int = 12
 
     RATE_LIMIT_LOGIN: int = 5

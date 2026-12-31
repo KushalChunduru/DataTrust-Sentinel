@@ -1,5 +1,6 @@
 import uuid
 from datetime import UTC, datetime
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
@@ -27,6 +28,8 @@ async def list_assets(
     domain: str | None = Query(None),
     pagination: dict = Depends(cursor_params),
     db: AsyncSession = Depends(get_session),
+    sort: Literal["created_at", "name", "criticality"] = Query("created_at"),
+    order: Literal["asc", "desc"] = Query("desc"),
 ):
     """List assets, cursor paginated."""
 
@@ -36,7 +39,7 @@ async def list_assets(
             query = query.where(Asset.source_id == source_id)
         if domain:
             query = query.where(Asset.domain == domain)
-        query = await apply_cursor(db, query, Asset, Asset.created_at, pagination)
+        query = await apply_cursor(db, query, Asset, getattr(Asset, sort), pagination, order == "asc")
         items = list((await db.execute(query)).scalars().all())
         has_more = len(items) > pagination["limit"]
         items = items[: pagination["limit"]]
@@ -46,7 +49,7 @@ async def list_assets(
             has_more=has_more,
         )
 
-    key = f"{source_id}:{domain}:{pagination['cursor']}:{pagination['limit']}"
+    key = f"{source_id}:{domain}:{sort}:{order}:{pagination['cursor']}:{pagination['limit']}"
     return await get_or_set("asset_lists", key, build)
 
 
@@ -73,7 +76,7 @@ async def get_latest_profile(
     asset_id: uuid.UUID, _auth=require_permission("assets", "r"), db: AsyncSession = Depends(get_session)
 ):
     """Most recent profiling snapshot of the asset."""
-    return await _profile_response(db, asset_id, newest=True)
+    return await get_or_set("profiling", f"{asset_id}:latest", lambda: _profile_response(db, asset_id, newest=True))
 
 
 @router.get("/{asset_id}/profile/baseline")
@@ -81,7 +84,7 @@ async def get_baseline_profile(
     asset_id: uuid.UUID, _auth=require_permission("assets", "r"), db: AsyncSession = Depends(get_session)
 ):
     """The first profile of the asset, which later ones are compared with."""
-    return await _profile_response(db, asset_id, newest=False)
+    return await get_or_set("profiling", f"{asset_id}:baseline", lambda: _profile_response(db, asset_id, newest=False))
 
 
 @router.get("/{asset_id}", response_model=AssetResponse)

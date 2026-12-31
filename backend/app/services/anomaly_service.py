@@ -18,6 +18,7 @@ from app.ml.models.statistical import Severity
 from app.models.anomaly import Anomaly
 from app.models.asset import Asset, Column
 from app.models.lineage import LineageEdge
+from app.models.metric import MetricDefinition, MetricValue
 from app.models.ml import ModelVersion
 from app.models.schema_change import SchemaChangeEvent
 from app.services import metrics_store
@@ -144,3 +145,26 @@ async def related_schema_changes(db: AsyncSession, anomaly: Anomaly) -> list[Sch
         .limit(20)
     )
     return list(result.scalars().all())
+
+
+async def injected_recall(db: AsyncSession, asset_id: uuid.UUID) -> dict[str, Any]:
+    """Share of artificial spikes the detector catches when added to the asset's own metric history."""
+    series = await db.execute(
+        select(MetricDefinition.name, MetricValue.column_id)
+        .join(MetricDefinition, MetricDefinition.id == MetricValue.metric_def_id)
+        .where(MetricValue.asset_id == asset_id, MetricDefinition.name.in_(["row_count", "null_rate", "mean"]))
+        .distinct()
+        .limit(20)
+    )
+    detector = AnomalyDetector(contamination=await contamination_for(db, asset_id))
+    injected = detected = 0
+    for name, column_id in series.all():
+        past = [v for _, v in await metrics_store.history(db, asset_id, name, column_id)]
+        if len(past) < MIN_HISTORY:
+            continue
+        mean, std = float(np.mean(past)), float(np.std(past))
+        spike = mean + 6 * std if std else mean * 2 + 1
+        run = detector.detect({name: np.array([*past, spike], dtype=np.float64)})
+        injected += 1
+        detected += any(r.labels and r.labels[-1] == Severity.CRITICAL for r in run.results.values())
+    return {"injected": injected, "detected": detected, "recall": round(detected / injected, 4) if injected else None}
