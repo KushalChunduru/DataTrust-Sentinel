@@ -22,6 +22,7 @@ from app.middleware.audit import AuditLogMiddleware
 from app.middleware.rate_limit import RateLimitMiddleware
 from app.middleware.security import SecurityHeadersMiddleware
 from app.models.asset import Asset
+from app.openapi_examples import install_examples
 from app.scheduler.periodic import register_periodic_jobs
 from app.scheduler.scheduler import configure_scheduler, shutdown_scheduler, start_scheduler
 from app.services.cache import get_or_set
@@ -139,3 +140,5 @@ app.add_middleware(SecurityHeadersMiddleware)
 
 app.include_router(api_router)
 app.add_route("/metrics", metrics_endpoint, methods=["GET"], include_in_schema=False)
+
+install_examples(app)

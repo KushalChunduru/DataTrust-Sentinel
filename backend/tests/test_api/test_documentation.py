@@ -24,3 +24,27 @@ def test_request_examples_validate():
                     value.model_validate(example)
                     checked += 1
     assert checked >= 8
+
+
+def test_every_body_has_an_example_its_model_accepts():
+    models = {}
+    for package in (app.schemas,):
+        for module in pkgutil.iter_modules(package.__path__):
+            for name, value in vars(importlib.import_module(f"app.schemas.{module.name}")).items():
+                if isinstance(value, type) and issubclass(value, BaseModel):
+                    models[name] = value
+    missing, rejected = [], []
+    for path, operations in api.openapi()["paths"].items():
+        for method, operation in operations.items():
+            body = operation.get("requestBody", {}).get("content", {}).get("application/json")
+            success = [r for c, r in operation["responses"].items() if c.startswith("2")]
+            answers = [r["content"]["application/json"] for r in success if "application/json" in r.get("content", {})]
+            missing += [f"{method} {path}" for part in [body, *answers] if part and part.get("example") is None]
+            name = body and body["schema"].get("$ref", "").rsplit("/", 1)[-1]
+            if name in models:
+                try:
+                    models[name].model_validate(body["example"])
+                except ValueError as error:
+                    rejected.append(f"{method} {path}: {error}")
+    assert missing == []
+    assert rejected == []
