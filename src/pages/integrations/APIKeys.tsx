@@ -1,5 +1,4 @@
-import { useState } from 'react'
-import { Key, Copy, Trash2, Check } from 'lucide-react'
+import { Key, Copy, Trash2 } from 'lucide-react'
 
 const apiKeys = [
   { id: 'key-1', name: 'Airflow Operator', prefix: 'dts_ak_...3f8a', created: '2026-11-01', lastUsed: '2026-12-16T08:00:00Z', scopes: ['read', 'write'] },
@@ -9,15 +8,12 @@ const apiKeys = [
 ]
 
 export default function APIKeys() {
-  const [toast, setToast] = useState<string | null>(null)
-  function showToast(msg: string) { setToast(msg); setTimeout(() => setToast(null), 3000) }
-
   return (
     <div className="space-y-4">
-      {toast && <div className="fixed top-4 right-4 z-50 bg-charcoal text-white px-4 py-2.5 rounded-card shadow-lg flex items-center gap-2 text-sm"><Check size={16} className="text-success" /> {toast}</div>}
+      <p className="text-sm bg-yellow-50 border border-yellow-200 rounded-input px-3 py-2">API keys are not available yet. The keys below are examples.</p>
       <div className="flex items-center justify-between">
         <h1 className="text-xl font-semibold text-charcoal">API Keys</h1>
-        <button onClick={() => showToast('API key generation — coming soon')} className="flex items-center gap-2 px-4 py-2 bg-fujitsu-red text-white text-sm font-medium rounded-input hover:bg-fujitsu-red-hover">
+        <button disabled className="flex items-center gap-2 px-4 py-2 bg-fujitsu-red text-white text-sm font-medium rounded-input opacity-50 cursor-not-allowed">
           <Key size={16} /> Generate New Key
         </button>
       </div>
@@ -48,8 +44,8 @@ export default function APIKeys() {
                 <td className="px-4 py-3 text-medium-grey">{k.created}</td>
                 <td className="px-4 py-3 text-medium-grey">{new Date(k.lastUsed).toLocaleString()}</td>
                 <td className="px-4 py-3 flex gap-2">
-                  <button onClick={() => showToast('Key copied to clipboard')} className="p-1.5 hover:bg-light-grey rounded" title="Copy"><Copy size={14} /></button>
-                  <button onClick={() => showToast('Key revoked')} className="p-1.5 hover:bg-red-50 rounded text-error" title="Revoke"><Trash2 size={14} /></button>
+                  <button disabled className="p-1.5 hover:bg-light-grey rounded" title="Copy"><Copy size={14} /></button>
+                  <button disabled className="p-1.5 hover:bg-red-50 rounded text-error" title="Revoke"><Trash2 size={14} /></button>
                 </td>
               </tr>
             ))}

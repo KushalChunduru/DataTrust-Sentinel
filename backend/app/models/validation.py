@@ -19,14 +19,16 @@ class ValidationRun(Base, UUIDPrimaryKey):
     error: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
-    results = relationship("ValidationResult", back_populates="validation_run", lazy="selectin")
+    results = relationship("ValidationResult", back_populates="validation_run", lazy="selectin", passive_deletes="all")
     job = relationship("Job")
 
 
 class ValidationResult(Base, UUIDPrimaryKey):
     __tablename__ = "validation_result"
 
-    validation_run_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("validation_run.id", ondelete="CASCADE"), nullable=False)
+    validation_run_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("validation_run.id", ondelete="CASCADE"), nullable=False
+    )
     rule_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("rule.id"), nullable=False)
     rule_version: Mapped[int] = mapped_column(Integer, nullable=False)
     status: Mapped[str] = mapped_column(String(10), nullable=False)

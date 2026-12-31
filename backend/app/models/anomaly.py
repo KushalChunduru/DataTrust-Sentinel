@@ -22,16 +22,20 @@ class Anomaly(Base, UUIDPrimaryKey):
     deviation_sigma: Mapped[float | None] = mapped_column(Float, nullable=True)
     description: Mapped[str | None] = mapped_column(String, nullable=True)
     incident_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("incident.id"), nullable=True)
-    model_version_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("model_version.id"), nullable=True)
+    model_version_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("model_version.id"), nullable=True
+    )
     detected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
-    feedback = relationship("AnomalyFeedback", back_populates="anomaly", lazy="selectin")
+    feedback = relationship("AnomalyFeedback", back_populates="anomaly", lazy="selectin", passive_deletes="all")
 
 
 class AnomalyFeedback(Base, UUIDPrimaryKey):
     __tablename__ = "anomaly_feedback"
 
-    anomaly_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("anomaly.id", ondelete="CASCADE"), nullable=False)
+    anomaly_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("anomaly.id", ondelete="CASCADE"), nullable=False
+    )
     label: Mapped[str] = mapped_column(String(20), nullable=False)
     comment: Mapped[str | None] = mapped_column(String, nullable=True)
     user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("user.id"), nullable=False)

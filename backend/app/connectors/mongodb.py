@@ -7,13 +7,12 @@ from typing import Any
 
 import pandas as pd
 
-from .base import BaseConnector, BudgetExceededError, ConnectionConfig, QueryBudget
+from .base import BaseConnector, ConnectionConfig, QueryBudget
 
 logger = logging.getLogger(__name__)
 
 
 class MongoDBConnector(BaseConnector):
-
     def __init__(self, config: ConnectionConfig, raw_config: dict[str, Any]) -> None:
         super().__init__(config)
         self._raw = raw_config
@@ -32,7 +31,7 @@ class MongoDBConnector(BaseConnector):
     async def test_connection(self) -> bool:
         client = await self._get_client()
         result = await client[self._db()].command("ping")
-        return result.get("ok") == 1.0
+        return bool(result.get("ok") == 1.0)
 
     async def get_schema(self) -> dict:
         client = await self._get_client()
@@ -44,12 +43,14 @@ class MongoDBConnector(BaseConnector):
             if sample:
                 cols = []
                 for i, (key, value) in enumerate(sample.items()):
-                    cols.append({
-                        "column_name": key,
-                        "data_type": type(value).__name__,
-                        "is_nullable": True,
-                        "ordinal_position": i,
-                    })
+                    cols.append(
+                        {
+                            "column_name": key,
+                            "data_type": type(value).__name__,
+                            "is_nullable": True,
+                            "ordinal_position": i,
+                        }
+                    )
                 tables[coll_name] = cols
             else:
                 tables[coll_name] = []
@@ -57,21 +58,21 @@ class MongoDBConnector(BaseConnector):
 
     async def get_tables(self) -> list[str]:
         client = await self._get_client()
-        return await client[self._db()].list_collection_names()
+        return list(await client[self._db()].list_collection_names())
 
     async def get_row_count(self, table: str) -> int:
         client = await self._get_client()
-        return await client[self._db()][table].estimated_document_count()
+        return int(await client[self._db()][table].estimated_document_count())
 
-    async def get_sample(
-        self, table: str, limit: int = 100, budget: QueryBudget | None = None
-    ) -> pd.DataFrame:
+    async def get_sample(self, table: str, limit: int = 100, budget: QueryBudget | None = None) -> pd.DataFrame:
         budget = budget or QueryBudget()
         effective_limit = min(limit, budget.max_rows)
         client = await self._get_client()
-        cursor = client[self._db()][table].aggregate([
-            {"$sample": {"size": effective_limit}},
-        ])
+        cursor = client[self._db()][table].aggregate(
+            [
+                {"$sample": {"size": effective_limit}},
+            ]
+        )
         docs = await cursor.to_list(length=effective_limit)
         if not docs:
             return pd.DataFrame()
@@ -79,12 +80,9 @@ class MongoDBConnector(BaseConnector):
             doc.pop("_id", None)
         return pd.DataFrame(docs)
 
-    async def execute_query(
-        self, query: str, budget: QueryBudget | None = None
-    ) -> pd.DataFrame:
+    async def execute_query(self, query: str, budget: QueryBudget | None = None) -> pd.DataFrame:
         raise NotImplementedError(
-            "MongoDB does not support SQL queries. "
-            "Use get_sample() or the MongoDB aggregation pipeline directly."
+            "MongoDB does not support SQL queries. Use get_sample() or the MongoDB aggregation pipeline directly."
         )
 
     async def get_profiling_metrics(self, table: str) -> dict:
@@ -102,15 +100,19 @@ class MongoDBConnector(BaseConnector):
             if field_name == "_id":
                 continue
             pipeline = [
-                {"$group": {
-                    "_id": None,
-                    "null_count": {"$sum": {"$cond": [{"$eq": [f"${field_name}", None]}, 1, 0]}},
-                    "distinct_values": {"$addToSet": f"${field_name}"},
-                }},
-                {"$project": {
-                    "null_count": 1,
-                    "distinct_count": {"$size": "$distinct_values"},
-                }},
+                {
+                    "$group": {
+                        "_id": None,
+                        "null_count": {"$sum": {"$cond": [{"$eq": [f"${field_name}", None]}, 1, 0]}},
+                        "distinct_values": {"$addToSet": f"${field_name}"},
+                    }
+                },
+                {
+                    "$project": {
+                        "null_count": 1,
+                        "distinct_count": {"$size": "$distinct_values"},
+                    }
+                },
             ]
             try:
                 result = await db[table].aggregate(pipeline).to_list(1)

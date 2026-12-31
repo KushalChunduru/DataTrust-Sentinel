@@ -9,7 +9,7 @@ from .base import BaseConnector, ConnectionConfig
 
 logger = logging.getLogger(__name__)
 
-_REGISTRY: dict[str, type[BaseConnector]] = {}
+_REGISTRY: dict[str, type[Any]] = {}  # each takes (config, raw_config)
 
 
 def register_connector(connector_type: str, cls: type[BaseConnector]) -> None:
@@ -22,17 +22,15 @@ def get_connector(config: dict[str, Any]) -> BaseConnector:
     if not conn_type:
         raise ValueError("Connection config must have a 'type' field")
     if conn_type not in _REGISTRY:
-        raise ValueError(
-            f"Unknown connector type '{conn_type}'. "
-            f"Registered: {', '.join(_REGISTRY.keys())}"
-        )
+        raise ValueError(f"Unknown connector type '{conn_type}'. Registered: {', '.join(_REGISTRY.keys())}")
     cls = _REGISTRY[conn_type]
     base_config = ConnectionConfig(
         name=config.get("name", conn_type),
         type=conn_type,
         options=config.get("options", {}),
     )
-    return cls(config=base_config, raw_config=config)
+    connector: BaseConnector = cls(config=base_config, raw_config=config)
+    return connector
 
 
 def list_registered() -> list[str]:

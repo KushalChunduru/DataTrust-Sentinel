@@ -24,10 +24,8 @@ export default function AnomalyList({ filter }: { filter?: 'active' | 'history' 
         const aMap: Record<string, string> = {}
         for (const a of assetRes.items) aMap[a.id] = a.fully_qualified_name || a.name
         setAssetMap(aMap)
-        if (anomalyRes.items.length > 0) {
-          setLive(true)
-          setApiAnomalies(anomalyRes.items)
-        }
+        setLive(true)
+        setApiAnomalies(anomalyRes.items)
       } catch { /* fallback */ }
     }
     load()
@@ -35,7 +33,7 @@ export default function AnomalyList({ filter }: { filter?: 'active' | 'history' 
   }, [filter])
 
   let list: any[]
-  if (live && apiAnomalies.length > 0) {
+  if (live) {
     list = apiAnomalies
   } else {
     list = mockAnomalies

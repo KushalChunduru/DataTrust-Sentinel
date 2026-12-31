@@ -14,7 +14,6 @@ logger = logging.getLogger(__name__)
 
 
 class SnowflakeConnector(BaseConnector):
-
     def __init__(self, config: ConnectionConfig, raw_config: dict[str, Any]) -> None:
         super().__init__(config)
         self._raw = raw_config
@@ -44,7 +43,7 @@ class SnowflakeConnector(BaseConnector):
         cur = conn.cursor()
         try:
             cur.execute("SELECT 1")
-            return cur.fetchone()[0] == 1
+            return bool(cur.fetchone()[0] == 1)
         finally:
             cur.close()
 
@@ -60,11 +59,13 @@ class SnowflakeConnector(BaseConnector):
                 cur2.execute(f'DESCRIBE TABLE "{tname}"')
                 cols = []
                 for cinfo in cur2.fetchall():
-                    cols.append({
-                        "column_name": cinfo[0],
-                        "data_type": cinfo[1],
-                        "is_nullable": cinfo[3] == "Y",
-                    })
+                    cols.append(
+                        {
+                            "column_name": cinfo[0],
+                            "data_type": cinfo[1],
+                            "is_nullable": cinfo[3] == "Y",
+                        }
+                    )
                 cur2.close()
                 tables[tname] = cols
             return {"database": self._raw.get("database"), "tables": tables}
@@ -80,13 +81,11 @@ class SnowflakeConnector(BaseConnector):
         cur = conn.cursor()
         try:
             cur.execute(f'SELECT COUNT(*) FROM "{table}"')
-            return cur.fetchone()[0]
+            return int(cur.fetchone()[0])
         finally:
             cur.close()
 
-    async def get_sample(
-        self, table: str, limit: int = 100, budget: QueryBudget | None = None
-    ) -> pd.DataFrame:
+    async def get_sample(self, table: str, limit: int = 100, budget: QueryBudget | None = None) -> pd.DataFrame:
         budget = budget or QueryBudget()
         effective_limit = min(limit, budget.max_rows)
         conn = await self._get_conn()
@@ -99,9 +98,7 @@ class SnowflakeConnector(BaseConnector):
         finally:
             cur.close()
 
-    async def execute_query(
-        self, query: str, budget: QueryBudget | None = None
-    ) -> pd.DataFrame:
+    async def execute_query(self, query: str, budget: QueryBudget | None = None) -> pd.DataFrame:
         budget = budget or QueryBudget()
         self._enforce_read_only(query, budget)
         conn = await self._get_conn()
@@ -138,17 +135,18 @@ class SnowflakeConnector(BaseConnector):
                 }
                 if any(t in dtype.upper() for t in ("NUMBER", "INT", "FLOAT", "DECIMAL")):
                     cur.execute(
-                        f'SELECT AVG("{cname}"), STDDEV("{cname}"), '
-                        f'MIN("{cname}"), MAX("{cname}") FROM "{table}"'
+                        f'SELECT AVG("{cname}"), STDDEV("{cname}"), MIN("{cname}"), MAX("{cname}") FROM "{table}"'
                     )
                     stats = cur.fetchone()
                     if stats:
-                        col_metrics.update({
-                            "mean": float(stats[0]) if stats[0] else None,
-                            "stddev": float(stats[1]) if stats[1] else None,
-                            "min": str(stats[2]) if stats[2] is not None else None,
-                            "max": str(stats[3]) if stats[3] is not None else None,
-                        })
+                        col_metrics.update(
+                            {
+                                "mean": float(stats[0]) if stats[0] else None,
+                                "stddev": float(stats[1]) if stats[1] else None,
+                                "min": str(stats[2]) if stats[2] is not None else None,
+                                "max": str(stats[3]) if stats[3] is not None else None,
+                            }
+                        )
                 metrics["columns"][cname] = col_metrics
             return metrics
         finally:

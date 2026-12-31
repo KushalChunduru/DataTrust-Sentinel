@@ -1,70 +1,85 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { api } from '../../api/client'
+import { errorText, useLive } from '../../api/useLive'
 import { lineageNodes, lineageEdges } from '../../data/mockData'
-import TrustScoreBadge from '../../components/TrustScoreBadge'
-import SensitivityBadge from '../../components/SensitivityBadge'
+import Page, { Table } from '../../components/Page'
 
-function getDownstream(nodeId: string, visited = new Set<string>()): string[] {
-  const result: string[] = []
-  lineageEdges.filter(e => e.source === nodeId).forEach(e => {
-    if (!visited.has(e.target)) {
-      visited.add(e.target)
-      result.push(e.target)
-      result.push(...getDownstream(e.target, visited))
+interface Dependent {
+  id: string
+  name: string
+  type: string
+  hops: number
+}
+
+function sampleImpact(start: string): Dependent[] {
+  const found: Dependent[] = []
+  const seen = new Set([start])
+  let frontier = [start]
+  for (let hops = 1; frontier.length > 0; hops++) {
+    frontier = lineageEdges.filter(e => frontier.includes(e.source) && !seen.has(e.target)).map(e => e.target)
+    frontier = [...new Set(frontier)]
+    for (const id of frontier) {
+      seen.add(id)
+      const node = lineageNodes.find(n => n.id === id)
+      if (node) found.push({ id, name: node.label.replace('\n', ' — '), type: node.type, hops })
     }
-  })
-  return result
+  }
+  return found
+}
+
+const sample = lineageNodes
+  .filter(n => lineageEdges.some(e => e.source === n.id))
+  .map(n => ({ id: n.id, name: n.label.replace('\n', ' — ') }))
+
+async function load() {
+  const graph = await api.getLineageGraph()
+  const upstream = new Set(graph.edges.map(e => e.source_asset_id))
+  return graph.nodes.filter(n => upstream.has(n.id)).map(n => ({ id: n.id, name: n.name }))
 }
 
 export default function ImpactAnalysis() {
-  const [selectedNode, setSelectedNode] = useState<string>('')
-  const downstream = selectedNode ? getDownstream(selectedNode) : []
-  const impactedNodes = lineageNodes.filter(n => downstream.includes(n.id))
+  const { data, live, loading, error } = useLive(load, sample)
+  const [selected, setSelected] = useState('')
+  const [dependents, setDependents] = useState<Dependent[]>([])
+  const [problem, setProblem] = useState('')
+
+  useEffect(() => {
+    let cancelled = false
+    setProblem('')
+    setDependents([])
+    if (!selected) return
+    if (!live) {
+      setDependents(sampleImpact(selected))
+      return
+    }
+    api.getLineageImpact(selected)
+      .then(nodes => !cancelled && setDependents(nodes.map(n => ({ id: n.asset_id, name: n.name, type: n.asset_type, hops: n.hop_distance }))))
+      .catch(e => !cancelled && setProblem(errorText(e)))
+    return () => { cancelled = true }
+  }, [selected, live])
 
   return (
-    <div className="space-y-4">
-      <h1 className="text-xl font-semibold text-charcoal">Impact Analysis</h1>
-      <p className="text-sm text-dark-grey">Select a node to see all downstream dependents (blast radius).</p>
-
+    <Page title="Impact Analysis" live={live} loading={loading} error={error || problem}>
+      <p className="text-sm text-dark-grey">Select an asset to see everything downstream of it.</p>
       <div className="flex gap-4">
-        <select
-          value={selectedNode}
-          onChange={e => setSelectedNode(e.target.value)}
-          className="text-sm border border-gray-200 rounded-input px-3 py-2 bg-white"
-        >
-          <option value="">Select a source node...</option>
-          {lineageNodes.filter(n => n.type === 'source').map(n => (
-            <option key={n.id} value={n.id}>{n.label.replace('\n', ' — ')}</option>
-          ))}
+        <select aria-label="Source asset" value={selected} onChange={e => setSelected(e.target.value)}
+          className="text-sm border border-gray-200 rounded-input px-3 py-2 bg-white">
+          <option value="">Select an asset...</option>
+          {(data ?? []).map(n => <option key={n.id} value={n.id}>{n.name}</option>)}
         </select>
-        {selectedNode && (
-          <span className="text-sm text-dark-grey self-center">{impactedNodes.length} downstream dependents</span>
-        )}
+        {selected && <span className="text-sm text-dark-grey self-center">{dependents.length} downstream dependents</span>}
       </div>
-
-      {impactedNodes.length > 0 && (
-        <div className="bg-white rounded-card shadow-sm border border-gray-100 overflow-hidden">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="bg-light-grey border-b border-gray-200">
-                <th className="text-left px-4 py-3 font-medium text-dark-grey">Node</th>
-                <th className="text-left px-4 py-3 font-medium text-dark-grey">Type</th>
-                <th className="text-left px-4 py-3 font-medium text-dark-grey">Trust Score</th>
-                <th className="text-left px-4 py-3 font-medium text-dark-grey">Sensitivity</th>
-              </tr>
-            </thead>
-            <tbody>
-              {impactedNodes.map(n => (
-                <tr key={n.id} className="border-b border-gray-50">
-                  <td className="px-4 py-3 font-medium text-charcoal">{n.label.replace('\n', ' — ')}</td>
-                  <td className="px-4 py-3 text-dark-grey capitalize">{n.type}</td>
-                  <td className="px-4 py-3"><TrustScoreBadge score={n.trustScore} size="sm" /></td>
-                  <td className="px-4 py-3"><SensitivityBadge label={n.sensitivityLabel} /></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+      {selected && (
+        <Table head={['Asset', 'Type', 'Hops']} empty="Nothing depends on this asset.">
+          {dependents.map(n => (
+            <tr key={n.id} className="border-b border-gray-50">
+              <td className="px-4 py-3 font-medium text-charcoal">{n.name}</td>
+              <td className="px-4 py-3 text-dark-grey capitalize">{n.type}</td>
+              <td className="px-4 py-3 font-mono">{n.hops}</td>
+            </tr>
+          ))}
+        </Table>
       )}
-    </div>
+    </Page>
   )
 }

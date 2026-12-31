@@ -1,9 +1,9 @@
 import uuid
 from datetime import datetime
 
-from pydantic import BaseModel, Field
+from pydantic import ConfigDict, Field
 
-from app.schemas.common import ORMBase
+from app.schemas.common import ORMBase, RequestModel
 
 
 class AnomalyResponse(ORMBase):
@@ -23,11 +23,29 @@ class AnomalyResponse(ORMBase):
     detected_at: datetime
 
 
-class AnomalyAcknowledge(BaseModel):
+class RelatedSchemaChange(ORMBase):
+    asset_id: uuid.UUID
+    change_type: str
+    column_name: str
+    severity: str
+    detected_at: datetime
+
+
+class AnomalyDetailResponse(AnomalyResponse):
+    related_schema_changes: list[RelatedSchemaChange] = []
+
+
+class AnomalyAcknowledge(RequestModel):
+    model_config = ConfigDict(
+        json_schema_extra={"examples": [{"status": "resolved", "label": "TP", "comment": "Upstream load failed"}]}
+    )
+
     status: str = Field(default="acknowledged", pattern="^(acknowledged|resolved)$")
+    label: str | None = Field(None, pattern="^(TP|FP)$")  # was it a real problem?
+    comment: str | None = None
 
 
-class AnomalyFeedbackCreate(BaseModel):
+class AnomalyFeedbackCreate(RequestModel):
     label: str = Field(max_length=20)
     comment: str | None = None
 

@@ -14,7 +14,6 @@ logger = logging.getLogger(__name__)
 
 
 class MSSQLConnector(BaseConnector):
-
     def __init__(self, config: ConnectionConfig, raw_config: dict[str, Any]) -> None:
         super().__init__(config)
         self._raw = raw_config
@@ -67,12 +66,14 @@ class MSSQLConnector(BaseConnector):
             await cur.close()
         tables: dict[str, list] = {}
         for tname, cname, dtype, nullable, pos in rows:
-            tables.setdefault(tname, []).append({
-                "column_name": cname,
-                "data_type": dtype,
-                "is_nullable": nullable == "YES",
-                "ordinal_position": pos,
-            })
+            tables.setdefault(tname, []).append(
+                {
+                    "column_name": cname,
+                    "data_type": dtype,
+                    "is_nullable": nullable == "YES",
+                    "ordinal_position": pos,
+                }
+            )
         return {"database": self._raw.get("database"), "tables": tables}
 
     async def get_tables(self) -> list[str]:
@@ -89,9 +90,7 @@ class MSSQLConnector(BaseConnector):
         finally:
             await cur.close()
 
-    async def get_sample(
-        self, table: str, limit: int = 100, budget: QueryBudget | None = None
-    ) -> pd.DataFrame:
+    async def get_sample(self, table: str, limit: int = 100, budget: QueryBudget | None = None) -> pd.DataFrame:
         budget = budget or QueryBudget()
         effective_limit = min(limit, budget.max_rows)
         conn = await self._get_conn()
@@ -104,9 +103,7 @@ class MSSQLConnector(BaseConnector):
             await cur.close()
         return pd.DataFrame(rows, columns=columns) if rows else pd.DataFrame()
 
-    async def execute_query(
-        self, query: str, budget: QueryBudget | None = None
-    ) -> pd.DataFrame:
+    async def execute_query(self, query: str, budget: QueryBudget | None = None) -> pd.DataFrame:
         budget = budget or QueryBudget()
         self._enforce_read_only(query, budget)
         conn = await self._get_conn()
@@ -151,12 +148,14 @@ class MSSQLConnector(BaseConnector):
                     )
                     stats = await cur.fetchone()
                     if stats:
-                        col_metrics.update({
-                            "mean": float(stats[0]) if stats[0] else None,
-                            "stddev": float(stats[1]) if stats[1] else None,
-                            "min": str(stats[2]) if stats[2] is not None else None,
-                            "max": str(stats[3]) if stats[3] is not None else None,
-                        })
+                        col_metrics.update(
+                            {
+                                "mean": float(stats[0]) if stats[0] else None,
+                                "stddev": float(stats[1]) if stats[1] else None,
+                                "min": str(stats[2]) if stats[2] is not None else None,
+                                "max": str(stats[3]) if stats[3] is not None else None,
+                            }
+                        )
                 metrics["columns"][cname] = col_metrics
         finally:
             await cur.close()

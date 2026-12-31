@@ -1,0 +1,169 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: dts-postgres-prod
+    environment:
+      POSTGRES_USER: datatrust
+      POSTGRES_PASSWORD: ${DTS_DB_PASSWORD:-datatrust}
+      POSTGRES_DB: datatrust
+    # Reachable from this host only; the other services use the compose network.
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pgdata_prod:/var/lib/postgresql/data
+      - ./infra/postgres/postgresql.conf:/etc/postgresql/postgresql.conf:ro
+    command: postgres -c config_file=/etc/postgresql/postgresql.conf
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U datatrust"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 512M
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
+
+  redis:
+    image: redis:7-alpine
+    container_name: dts-redis-prod
+    # Reachable from this host only; the other services use the compose network.
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - redisdata_prod:/data
+      - ./infra/redis/redis.conf:/usr/local/etc/redis/redis.conf:ro
+    command: redis-server /usr/local/etc/redis/redis.conf
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 300M
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
+
+  # Applies database migrations, then exits; the API starts only after it succeeds.
+  migrate:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    command: alembic upgrade head
+    environment:
+      # Set DTS_SEED_DEMO_DATA=true to load the demonstration data set on first start.
+      DTS_SEED_DEMO_DATA: ${DTS_SEED_DEMO_DATA:-false}
+      DTS_SEED_PASSWORD: ${DTS_SEED_PASSWORD:-}
+      DTS_DATABASE_URL: postgresql+asyncpg://datatrust:${DTS_DB_PASSWORD:-datatrust}@postgres:5432/datatrust
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
+
+  api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: dts-api-prod
+    environment:
+      DTS_DATABASE_URL: postgresql+asyncpg://datatrust:${DTS_DB_PASSWORD:-datatrust}@postgres:5432/datatrust
+      DTS_REDIS_URL: redis://redis:6379/0
+      # Required: every worker must sign tokens with the same key.
+      DTS_SECRET_KEY: ${DTS_SECRET_KEY:?set DTS_SECRET_KEY to at least 32 random characters}
+      # Only nginx reaches the API, so its X-Forwarded-For gives the real client address for rate limiting.
+      FORWARDED_ALLOW_IPS: "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+      DTS_LOG_LEVEL: WARNING
+      DTS_CORS_ORIGINS: '["https://localhost"]'
+      DTS_UPLOAD_DIR: /var/lib/datatrust/uploads
+    volumes:
+      - uploads_prod:/var/lib/datatrust/uploads
+    command: >
+      gunicorn app.main:app
+      --worker-class uvicorn.workers.UvicornWorker
+      --workers 3
+      --bind 0.0.0.0:8000
+      --timeout 120
+      --graceful-timeout 30
+      --access-logfile -
+      --error-logfile -
+    expose:
+      - "8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import httpx; r = httpx.get('http://localhost:8000/api/v1/health'); r.raise_for_status()"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 1G
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
+
+  nginx:
+    # Serves the built frontend and proxies /api to the API.
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend
+    container_name: dts-nginx-prod
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./infra/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./infra/nginx/certs:/etc/nginx/certs:ro
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "--no-check-certificate", "https://localhost/api/v1/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 128M
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
+
+volumes:
+  pgdata_prod:
+  redisdata_prod:
+  uploads_prod:

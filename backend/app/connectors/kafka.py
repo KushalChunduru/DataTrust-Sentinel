@@ -14,11 +14,10 @@ logger = logging.getLogger(__name__)
 
 
 class KafkaConnector(BaseConnector):
-
     def __init__(self, config: ConnectionConfig, raw_config: dict[str, Any]) -> None:
         super().__init__(config)
         self._raw = raw_config
-        self._consumer = None
+        self._consumer: Any = None
 
     async def _get_consumer(self):
         if self._consumer is None:
@@ -62,9 +61,7 @@ class KafkaConnector(BaseConnector):
             total += end_offsets.get(tp, 0) - beginning_offsets.get(tp, 0)
         return total
 
-    async def get_sample(
-        self, table: str, limit: int = 100, budget: QueryBudget | None = None
-    ) -> pd.DataFrame:
+    async def get_sample(self, table: str, limit: int = 100, budget: QueryBudget | None = None) -> pd.DataFrame:
         budget = budget or QueryBudget()
         effective_limit = min(limit, budget.max_rows)
 
@@ -89,12 +86,8 @@ class KafkaConnector(BaseConnector):
             await consumer.stop()
         return pd.DataFrame(messages) if messages else pd.DataFrame()
 
-    async def execute_query(
-        self, query: str, budget: QueryBudget | None = None
-    ) -> pd.DataFrame:
-        raise NotImplementedError(
-            "Kafka connector does not support SQL queries. Use get_sample() to consume messages."
-        )
+    async def execute_query(self, query: str, budget: QueryBudget | None = None) -> pd.DataFrame:
+        raise NotImplementedError("Kafka connector does not support SQL queries. Use get_sample() to consume messages.")
 
     async def get_profiling_metrics(self, table: str) -> dict:
         df = await self.get_sample(table, limit=1000)
@@ -107,12 +100,14 @@ class KafkaConnector(BaseConnector):
                 "distinct_count": int(df[col].nunique()),
             }
             if pd.api.types.is_numeric_dtype(df[col]):
-                col_metrics.update({
-                    "mean": float(df[col].mean()) if not df[col].isna().all() else None,
-                    "stddev": float(df[col].std()) if not df[col].isna().all() else None,
-                    "min": str(df[col].min()) if not df[col].isna().all() else None,
-                    "max": str(df[col].max()) if not df[col].isna().all() else None,
-                })
+                col_metrics.update(
+                    {
+                        "mean": float(df[col].mean()) if not df[col].isna().all() else None,
+                        "stddev": float(df[col].std()) if not df[col].isna().all() else None,
+                        "min": str(df[col].min()) if not df[col].isna().all() else None,
+                        "max": str(df[col].max()) if not df[col].isna().all() else None,
+                    }
+                )
             metrics["columns"][col] = col_metrics
         return metrics
 

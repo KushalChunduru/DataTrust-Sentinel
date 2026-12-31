@@ -1,47 +1,53 @@
-import StatusBadge from '../../components/StatusBadge'
+import { api } from '../../api/client'
+import { useLive } from '../../api/useLive'
+import { lineageEdges } from '../../data/mockData'
+import Page, { Table } from '../../components/Page'
 
-const pipelines = [
-  { name: 'etl_orders', type: 'Airflow', status: 'Pass', lastRun: '2026-12-16T08:00:00Z', duration: '4m 32s', checksRun: 12, checksFailed: 0 },
-  { name: 'etl_customers', type: 'Airflow', status: 'Pass', lastRun: '2026-12-16T08:00:00Z', duration: '2m 15s', checksRun: 8, checksFailed: 0 },
-  { name: 'etl_events', type: 'Airflow', status: 'Warning', lastRun: '2026-12-16T06:00:00Z', duration: '12m 48s', checksRun: 15, checksFailed: 2 },
-  { name: 'dbt_fact_orders', type: 'dbt', status: 'Fail', lastRun: '2026-12-16T06:30:00Z', duration: '1m 05s', checksRun: 6, checksFailed: 3 },
-  { name: 'dbt_dim_customers', type: 'dbt', status: 'Pass', lastRun: '2026-12-16T06:30:00Z', duration: '0m 45s', checksRun: 5, checksFailed: 0 },
-  { name: 'ml_fraud_scoring', type: 'Spark', status: 'Pass', lastRun: '2026-12-16T07:00:00Z', duration: '8m 20s', checksRun: 4, checksFailed: 0 },
-  { name: 'ml_feature_eng', type: 'Spark', status: 'Pass', lastRun: '2026-12-16T07:00:00Z', duration: '15m 10s', checksRun: 10, checksFailed: 0 },
-]
+interface Job {
+  name: string
+  namespace: string
+  links: number
+  lastSeen: string | null
+}
+
+function group(edges: { name: string; namespace: string; seen: string | null }[]): Job[] {
+  const jobs = new Map<string, Job>()
+  for (const e of edges) {
+    const key = `${e.namespace}/${e.name}`
+    const job = jobs.get(key) ?? { name: e.name, namespace: e.namespace, links: 0, lastSeen: e.seen }
+    job.links += 1
+    if (e.seen && (!job.lastSeen || e.seen > job.lastSeen)) job.lastSeen = e.seen
+    jobs.set(key, job)
+  }
+  return [...jobs.values()].sort((a, b) => a.name.localeCompare(b.name))
+}
+
+const sample = group(lineageEdges.map(e => ({ name: e.jobName, namespace: 'sample', seen: null })))
+
+async function load(): Promise<Job[]> {
+  const graph = await api.getLineageGraph()
+  return group(graph.edges.filter(e => e.job_name).map(e => ({
+    name: e.job_name as string, namespace: e.job_namespace ?? '—', seen: e.created_at,
+  })))
+}
 
 export default function Pipeline() {
+  const { data, live, loading, error } = useLive(load, sample)
   return (
-    <div className="space-y-4">
-      <h1 className="text-xl font-semibold text-charcoal">Pipeline Integration Status</h1>
-      <div className="bg-white rounded-card shadow-sm border border-gray-100 overflow-hidden">
-        <table className="w-full text-sm">
-          <thead>
-            <tr className="bg-light-grey border-b border-gray-200">
-              <th className="text-left px-4 py-3 font-medium text-dark-grey">Pipeline</th>
-              <th className="text-left px-4 py-3 font-medium text-dark-grey">Type</th>
-              <th className="text-left px-4 py-3 font-medium text-dark-grey">Status</th>
-              <th className="text-left px-4 py-3 font-medium text-dark-grey">Last Run</th>
-              <th className="text-left px-4 py-3 font-medium text-dark-grey">Duration</th>
-              <th className="text-right px-4 py-3 font-medium text-dark-grey">Checks</th>
-              <th className="text-right px-4 py-3 font-medium text-dark-grey">Failed</th>
-            </tr>
-          </thead>
-          <tbody>
-            {pipelines.map(p => (
-              <tr key={p.name} className="border-b border-gray-50">
-                <td className="px-4 py-3 font-medium text-charcoal">{p.name}</td>
-                <td className="px-4 py-3"><StatusBadge status={p.type} variant="pill" /></td>
-                <td className="px-4 py-3"><StatusBadge status={p.status} /></td>
-                <td className="px-4 py-3 text-medium-grey">{new Date(p.lastRun).toLocaleString()}</td>
-                <td className="px-4 py-3 font-mono text-dark-grey">{p.duration}</td>
-                <td className="px-4 py-3 text-right font-mono">{p.checksRun}</td>
-                <td className="px-4 py-3 text-right font-mono">{p.checksFailed > 0 ? <span className="text-error font-medium">{p.checksFailed}</span> : '0'}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </div>
+    <Page title="Pipeline Integration" live={live} loading={loading} error={error}>
+      <p className="text-sm text-dark-grey">
+        Jobs known from lineage, including those reported through OpenLineage events. Run status and duration are not recorded yet.
+      </p>
+      <Table head={['Job', 'Namespace', 'Lineage links', 'Last linked']} empty="No pipeline jobs have reported lineage yet.">
+        {(data ?? []).map(j => (
+          <tr key={`${j.namespace}/${j.name}`} className="border-b border-gray-50">
+            <td className="px-4 py-3 font-medium text-charcoal">{j.name}</td>
+            <td className="px-4 py-3 text-dark-grey">{j.namespace}</td>
+            <td className="px-4 py-3 font-mono">{j.links}</td>
+            <td className="px-4 py-3 text-medium-grey">{j.lastSeen ? new Date(j.lastSeen).toLocaleString() : '—'}</td>
+          </tr>
+        ))}
+      </Table>
+    </Page>
   )
 }

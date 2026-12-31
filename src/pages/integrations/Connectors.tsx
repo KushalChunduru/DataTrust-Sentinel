@@ -26,16 +26,14 @@ export default function Connectors() {
   async function load() {
     try {
       const res = await api.listSources(100)
-      if (res.items.length > 0) {
-        setLive(true)
-        setSources(res.items)
-      }
+      setLive(true)
+      setSources(res.items)
     } catch { /* fallback */ }
   }
 
   useEffect(() => { load() }, [])
 
-  const dataSources = live && sources.length > 0 ? sources.map((s: any) => ({
+  const dataSources = live ? sources.map((s: any) => ({
     id: s.id,
     name: s.name,
     type: s.source_type ?? s.type ?? 'unknown',

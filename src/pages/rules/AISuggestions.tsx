@@ -1,54 +1,81 @@
 import { useState } from 'react'
+import { Sparkles, Check, X } from 'lucide-react'
+import { api } from '../../api/client'
+import { errorText, useLive } from '../../api/useLive'
 import { qualityRules } from '../../data/mockData'
+import Page, { Card } from '../../components/Page'
 import StatusBadge from '../../components/StatusBadge'
-import { Sparkles, Check, X, Edit } from 'lucide-react'
 
-const aiRules = qualityRules.filter(r => r.type === 'ai-suggested')
+interface Suggestion {
+  id: string
+  name: string
+  severity: string
+  target: string
+  definition: string
+  enabled: boolean
+}
+
+const sample: Suggestion[] = qualityRules.filter(r => r.type === 'ai-suggested').map(r => ({
+  id: r.id, name: r.name, severity: r.severity, definition: r.definition, enabled: false,
+  target: `${r.assetName}${r.columnName ? `.${r.columnName}` : ''}`,
+}))
+
+async function load(): Promise<Suggestion[]> {
+  const [rules, assets] = await Promise.all([api.listRules({ limit: 100 }), api.listAssets({ limit: 100 })])
+  const names = new Map<string, string>(assets.items.map(a => [a.id, a.name]))
+  return rules.items.filter(r => r.is_auto_generated).map(r => ({
+    id: r.id, name: r.name, severity: r.severity, enabled: r.enabled, definition: `${r.rule_type} ${JSON.stringify(r.parameters)}`,
+    target: names.get(r.asset_id) ?? '—',
+  }))
+}
 
 export default function AISuggestions() {
-  const [toast, setToast] = useState<string | null>(null)
-  function showToast(msg: string) { setToast(msg); setTimeout(() => setToast(null), 3000) }
+  const { data, live, loading, error, reload } = useLive(load, sample)
+  const [message, setMessage] = useState('')
+
+  async function decide(rule: Suggestion, accept: boolean) {
+    if (!accept && !window.confirm(`Delete the suggested rule "${rule.name}"?`)) return
+    try {
+      if (accept) await api.updateRule(rule.id, { enabled: true })
+      else await api.deleteRule(rule.id)
+      setMessage(accept ? `Successfully enabled ${rule.name}.` : `Successfully deleted ${rule.name}.`)
+      reload()
+    } catch (e) {
+      setMessage(errorText(e))
+    }
+  }
 
   return (
-    <div className="space-y-4">
-      {toast && <div className="fixed top-4 right-4 z-50 bg-charcoal text-white px-4 py-2.5 rounded-card shadow-lg flex items-center gap-2 text-sm"><Check size={16} className="text-success" /> {toast}</div>}
-      <h1 className="text-xl font-semibold text-charcoal flex items-center gap-2">
-        <Sparkles size={20} className="text-fujitsu-red" /> AI-Suggested Rules
-      </h1>
-      <p className="text-sm text-dark-grey">Rules automatically suggested based on profiling patterns. Review and accept or modify.</p>
-
-      <div className="space-y-3">
-        {aiRules.map(r => (
-          <div key={r.id} className="bg-white rounded-card p-4 shadow-sm border border-gray-100">
-            <div className="flex items-start justify-between">
-              <div className="flex-1">
-                <div className="flex items-center gap-2 mb-1">
-                  <h3 className="font-medium text-charcoal">{r.name}</h3>
-                  <StatusBadge status={r.severity} variant="pill" />
-                </div>
-                <p className="text-sm text-dark-grey mb-2">{r.assetName}{r.columnName ? `.${r.columnName}` : ''} · {r.dimension}</p>
-                <code className="text-xs bg-light-grey px-2 py-1 rounded font-mono text-dark-grey block">{r.definition}</code>
-                <div className="flex items-center gap-2 mt-2">
-                  <span className="text-xs text-medium-grey">Confidence: 87%</span>
-                  <span className="text-xs text-medium-grey">·</span>
-                  <span className="text-xs text-medium-grey">Based on 90 days of profiling data</span>
-                </div>
+    <Page
+      title={<span className="flex items-center gap-2"><Sparkles size={20} className="text-fujitsu-red" aria-hidden="true" /> AI-Suggested Rules</span>}
+      live={live} loading={loading} error={error}
+    >
+      <p className="text-sm text-dark-grey">Rules generated automatically from profiling results.</p>
+      {message && <p role="status" className="text-sm text-dark-grey">{message}</p>}
+      {data?.length === 0 && <p className="text-sm text-medium-grey">No automatically generated rules.</p>}
+      {(data ?? []).map(r => (
+        <Card key={r.id} className="p-4">
+          <div className="flex items-start justify-between gap-4">
+            <div className="flex-1">
+              <div className="flex items-center gap-2 mb-1">
+                <h2 className="font-medium text-charcoal">{r.name}</h2>
+                <StatusBadge status={r.severity} variant="pill" />
+                {r.enabled && <span className="text-xs text-success">Enabled</span>}
               </div>
-              <div className="flex gap-2 ml-4">
-                <button onClick={() => showToast('Rule accepted and added to library')} className="p-2 bg-success/10 text-success rounded-input hover:bg-success/20" title="Accept">
-                  <Check size={16} />
-                </button>
-                <button onClick={() => showToast('Opening rule editor — coming soon')} className="p-2 bg-info/10 text-info rounded-input hover:bg-info/20" title="Modify">
-                  <Edit size={16} />
-                </button>
-                <button onClick={() => showToast('Rule rejected')} className="p-2 bg-error/10 text-error rounded-input hover:bg-error/20" title="Reject">
-                  <X size={16} />
-                </button>
-              </div>
+              <p className="text-sm text-dark-grey mb-2">{r.target}</p>
+              <code className="text-xs bg-light-grey px-2 py-1 rounded font-mono text-dark-grey block">{r.definition}</code>
             </div>
+            {live && (
+              <div className="flex gap-2">
+                {!r.enabled && (
+                  <button onClick={() => void decide(r, true)} aria-label={`Accept ${r.name}`} className="p-2 bg-success/10 text-success rounded-input hover:bg-success/20"><Check size={16} /></button>
+                )}
+                <button onClick={() => void decide(r, false)} aria-label={`Reject ${r.name}`} className="p-2 bg-error/10 text-error rounded-input hover:bg-error/20"><X size={16} /></button>
+              </div>
+            )}
           </div>
-        ))}
-      </div>
-    </div>
+        </Card>
+      ))}
+    </Page>
   )
 }

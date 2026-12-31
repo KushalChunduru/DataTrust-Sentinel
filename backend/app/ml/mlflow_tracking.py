@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -47,12 +48,14 @@ def start_detection_run(
             **(tags or {}),
         },
     )
-    mlflow.log_params({
-        "dataset_name": dataset_name,
-        "model_name": model_name,
-        **{f"model_{k}": str(v) for k, v in model_params.items()},
-    })
-    return run.info.run_id
+    mlflow.log_params(
+        {
+            "dataset_name": dataset_name,
+            "model_name": model_name,
+            **{f"model_{k}": str(v) for k, v in model_params.items()},
+        }
+    )
+    return str(run.info.run_id)
 
 
 def log_detection_metrics(
@@ -96,7 +99,7 @@ def register_model(
         return None
     uri = model_uri or f"runs:/{run_id}/model"
     result = mlflow.register_model(uri, model_name)
-    return result.version
+    return str(result.version)
 
 
 def end_detection_run(
@@ -143,3 +146,37 @@ def log_full_detection(
 
     end_detection_run(run_id)
     return run_id
+
+
+def log_retune(asset_id: str, params: dict) -> None:
+    """Record a retraining decision when MLflow is installed; do nothing otherwise."""
+    mlflow = _get_mlflow()
+    if mlflow is None:
+        return
+    try:
+        with mlflow.start_run(run_name=f"retune-{asset_id}"):
+            mlflow.log_params({"asset_id": asset_id, "contamination": params["new_contamination"]})
+            mlflow.log_metrics(
+                {
+                    "precision": params["precision"],
+                    "fpr": params["fpr"],
+                    "previous_contamination": params["current_contamination"],
+                }
+            )
+    except Exception:
+        logger.warning("MLflow logging failed", exc_info=True)
+
+
+def log_drift(asset_id: str, metrics: list[dict]) -> None:
+    """Record drift statistics when MLflow is installed; do nothing otherwise."""
+    mlflow = _get_mlflow()
+    if mlflow is None or not metrics:
+        return
+    try:
+        with mlflow.start_run(run_name=f"drift-{asset_id}"):
+            mlflow.log_param("asset_id", asset_id)
+            for metric in metrics:
+                name = re.sub(r"[^\w./ -]", "_", f"{metric['metric_name']}.{metric['column_name']}")[:250]
+                mlflow.log_metric(name, metric["value"])
+    except Exception:
+        logger.warning("MLflow logging failed", exc_info=True)

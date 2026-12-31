@@ -15,10 +15,25 @@ export default function AnomalyDetail() {
   const [anomaly, setAnomaly] = useState<any>(null)
   const [acknowledged, setAcknowledged] = useState(false)
 
+  const [drift, setDrift] = useState<{ columnName: string; psi: number | null; ksStatistic: number | null; ksPValue: number | null; jsDivergence: number | null; status: string }[]>([])
+
   useEffect(() => {
     if (!id) return
     api.getAnomaly(id)
-      .then(a => { setLive(true); setAnomaly(a) })
+      .then(async a => {
+        const asset = await api.getAsset(a.asset_id).catch(() => null)
+        setLive(true)
+        setAnomaly({ ...a, asset_name: asset?.name, explanation: a.description })
+        const report = await api.getAssetDrift(a.asset_id).catch(() => null)
+        setDrift((report?.columns ?? []).map(c => {
+          const find = (name: string) => c.tests.find(t => t.test.toLowerCase().includes(name))
+          return {
+            columnName: c.column, status: c.severity,
+            psi: find('psi')?.statistic ?? null, ksStatistic: find('ks')?.statistic ?? null,
+            ksPValue: find('ks')?.p_value ?? null, jsDivergence: find('js')?.statistic ?? null,
+          }
+        }))
+      })
       .catch(() => {
         const mock = mockAnomalies.find(a => a.id === id)
         if (mock) setAnomaly(mock)
@@ -44,19 +59,18 @@ export default function AnomalyDetail() {
   }
 
   async function handleFeedback(type: 'tp' | 'fp') {
-    setFeedback(type)
-    showToast(`Marked as ${type === 'tp' ? 'True Positive' : 'False Positive'} — thank you for the feedback`)
-  }
-
-  async function handleAcknowledge() {
-    if (!live || !id) return
-    try {
-      await api.acknowledgeAnomaly(id)
-      setAcknowledged(true)
-      showToast('Anomaly acknowledged')
-    } catch (e: any) {
-      showToast(`Error: ${e.message}`)
+    const name = type === 'tp' ? 'True Positive' : 'False Positive'
+    if (live && id) {
+      try {
+        await api.acknowledgeAnomaly(id, { label: type === 'tp' ? 'TP' : 'FP' })
+        setAcknowledged(true)
+      } catch {
+        showToast('An error occurred. The feedback was not saved.')
+        return
+      }
     }
+    setFeedback(type)
+    showToast(live ? `Successfully recorded as ${name}` : `Marked as ${name} (demo mode, not saved)`)
   }
 
   return (
@@ -92,16 +106,18 @@ export default function AnomalyDetail() {
             <button onClick={() => handleFeedback('fp')} className={`flex items-center gap-1 px-3 py-1.5 text-sm border rounded-input transition-colors ${feedback === 'fp' ? 'bg-error text-white border-error' : 'border-error text-error hover:bg-error/10'}`}>
               <ThumbsDown size={14} /> FP
             </button>
-            {live && !acknowledged && (
-              <button onClick={handleAcknowledge} className="flex items-center gap-1 px-3 py-1.5 text-sm border border-gray-300 text-dark-grey rounded-input hover:bg-light-grey">
-                <Check size={14} /> Acknowledge
-              </button>
-            )}
           </div>
         </div>
       </div>
 
-      <div className="bg-white rounded-card p-5 shadow-sm border border-gray-100">
+      {live && (
+        <div className="bg-white rounded-card p-5 shadow-sm border border-gray-100 flex gap-10">
+          <p className="text-sm text-dark-grey">Expected<span className="block text-2xl font-bold text-charcoal">{expected}</span></p>
+          <p className="text-sm text-dark-grey">Actual<span className="block text-2xl font-bold text-error">{actual}</span></p>
+        </div>
+      )}
+
+      {!live && <div className="bg-white rounded-card p-5 shadow-sm border border-gray-100">
         <h2 className="text-sm font-semibold text-charcoal mb-3">Metric Time Series (90 Days)</h2>
         <ResponsiveContainer width="100%" height={280}>
           <AreaChart data={timeSeries}>
@@ -129,7 +145,7 @@ export default function AnomalyDetail() {
           <span className="flex items-center gap-1"><span className="w-3 h-0.5 bg-[#999999] inline-block border-dashed" /> Expected</span>
           <span className="flex items-center gap-1"><span className="w-3 h-3 bg-red-50 inline-block rounded" /> Expected Band</span>
         </div>
-      </div>
+      </div>}
 
       <div className="grid grid-cols-2 gap-4">
         <div className="bg-white rounded-card p-5 shadow-sm border border-gray-100">
@@ -150,13 +166,10 @@ export default function AnomalyDetail() {
             </div>
           ) : showExplanation && !explanation ? (
             <div className="bg-yellow-50 border border-yellow-200 p-4 rounded-input">
-              <p className="text-sm text-dark-grey">Generating explanation... The LLM is analyzing lineage, schema changes, and correlated events.</p>
-              <div className="mt-2 h-1 bg-yellow-200 rounded overflow-hidden">
-                <div className="h-full bg-warning rounded animate-pulse" style={{ width: '60%' }} />
-              </div>
+              <p className="text-sm text-dark-grey">No explanation has been recorded for this anomaly.</p>
             </div>
           ) : (
-            <p className="text-sm text-medium-grey">Click "Why?" to generate an AI explanation.</p>
+            <p className="text-sm text-medium-grey">Select "Why?" to show the explanation.</p>
           )}
         </div>
 
@@ -198,13 +211,16 @@ export default function AnomalyDetail() {
             </tr>
           </thead>
           <tbody>
-            {driftMetrics.map(d => (
+            {live && drift.length === 0 && (
+              <tr><td colSpan={6} className="px-3 py-6 text-center text-medium-grey">Two profiling runs are needed before drift can be measured.</td></tr>
+            )}
+            {(live ? drift : driftMetrics).map(d => (
               <tr key={d.columnName} className="border-b border-gray-50">
                 <td className="px-3 py-2 font-medium text-charcoal">{d.columnName}</td>
-                <td className="px-3 py-2 text-right font-mono">{d.psi.toFixed(2)}</td>
-                <td className="px-3 py-2 text-right font-mono">{d.ksStatistic.toFixed(2)}</td>
-                <td className="px-3 py-2 text-right font-mono">{d.ksPValue.toFixed(3)}</td>
-                <td className="px-3 py-2 text-right font-mono">{d.jsDivergence.toFixed(2)}</td>
+                <td className="px-3 py-2 text-right font-mono">{d.psi?.toFixed(2) ?? '—'}</td>
+                <td className="px-3 py-2 text-right font-mono">{d.ksStatistic?.toFixed(2) ?? '—'}</td>
+                <td className="px-3 py-2 text-right font-mono">{d.ksPValue?.toFixed(3) ?? '—'}</td>
+                <td className="px-3 py-2 text-right font-mono">{d.jsDivergence?.toFixed(2) ?? '—'}</td>
                 <td className="px-3 py-2"><StatusBadge status={d.status} variant="pill" /></td>
               </tr>
             ))}

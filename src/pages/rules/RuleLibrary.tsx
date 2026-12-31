@@ -25,17 +25,15 @@ export default function RuleLibrary() {
         const aMap: Record<string, string> = {}
         for (const a of assetRes.items) aMap[a.id] = a.fully_qualified_name || a.name
         setAssetMap(aMap)
-        if (res.items.length > 0) {
-          setLive(true)
-          setApiRules(res.items)
-        }
+        setLive(true)
+        setApiRules(res.items)
       } catch { /* fallback */ }
     }
     load()
     return () => { cancelled = true }
   }, [])
 
-  const rules = live && apiRules.length > 0 ? apiRules.map((r: any) => ({
+  const rules = live ? apiRules.map((r: any) => ({
     id: r.id,
     name: r.name,
     type: r.rule_type ?? 'custom',

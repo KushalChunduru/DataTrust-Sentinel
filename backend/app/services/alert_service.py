@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import html
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from typing import Any
@@ -59,15 +60,18 @@ def check_threshold_breach(
     threshold_val = thresholds.get("value", 0)
 
     breached = False
-    if op == "gt" and value > threshold_val:
-        breached = True
-    elif op == "gte" and value >= threshold_val:
-        breached = True
-    elif op == "lt" and value < threshold_val:
-        breached = True
-    elif op == "lte" and value <= threshold_val:
-        breached = True
-    elif op == "eq" and value == threshold_val:
+    if (
+        op == "gt"
+        and value > threshold_val
+        or op == "gte"
+        and value >= threshold_val
+        or op == "lt"
+        and value < threshold_val
+        or op == "lte"
+        and value <= threshold_val
+        or op == "eq"
+        and value == threshold_val
+    ):
         breached = True
     elif op == "pct_drop":
         baseline = thresholds.get("baseline", 0)
@@ -82,7 +86,7 @@ def check_threshold_breach(
             "actual_value": value,
             "threshold_operator": op,
             "threshold_value": threshold_val,
-            "breached_at": datetime.now(timezone.utc).isoformat(),
+            "breached_at": datetime.now(UTC).isoformat(),
         }
     return None
 
@@ -95,10 +99,10 @@ def build_alert_email_html(
     for b in breaches:
         rows += f"""
         <tr>
-            <td>{b['metric_name']}</td>
-            <td>{b['actual_value']}</td>
-            <td>{b['threshold_operator']} {b['threshold_value']}</td>
-            <td>{b['breached_at']}</td>
+            <td>{html.escape(str(b["metric_name"]))}</td>
+            <td>{html.escape(str(b["actual_value"]))}</td>
+            <td>{html.escape(str(b["threshold_operator"]))} {html.escape(str(b["threshold_value"]))}</td>
+            <td>{html.escape(str(b["breached_at"]))}</td>
         </tr>"""
 
     return f"""<!DOCTYPE html>
@@ -112,7 +116,7 @@ def build_alert_email_html(
 </style></head>
 <body>
     <h2>DataTrust Sentinel Alert</h2>
-    <p>Threshold breach detected on asset: <strong>{asset_name}</strong></p>
+    <p>Threshold breach detected on asset: <strong>{html.escape(asset_name)}</strong></p>
     <table>
         <tr><th>Metric</th><th>Value</th><th>Threshold</th><th>Detected At</th></tr>
         {rows}

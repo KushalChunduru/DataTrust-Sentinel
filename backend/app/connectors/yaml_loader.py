@@ -65,7 +65,7 @@ def resolve_passwords(connections: list[dict[str, Any]]) -> list[dict[str, Any]]
 def load_connectors(path: str | Path) -> list[BaseConnector]:
     """Load config, validate, and instantiate all connectors."""
     config = load_config(path)
-    typed_configs = config.get_typed_configs()
+    config.get_typed_configs()
     resolved = resolve_passwords(config.connections)
 
     connectors = []
@@ -75,9 +75,7 @@ def load_connectors(path: str | Path) -> list[BaseConnector]:
             connectors.append(connector)
             logger.info("Loaded connector: %s (%s)", conn_dict["name"], conn_dict["type"])
         except Exception as e:
-            logger.error(
-                "Failed to load connector %s: %s", conn_dict.get("name", "unknown"), e
-            )
+            logger.error("Failed to load connector %s: %s", conn_dict.get("name", "unknown"), e)
     return connectors
 
 

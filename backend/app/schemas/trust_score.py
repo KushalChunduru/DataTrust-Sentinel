@@ -3,8 +3,6 @@ from datetime import datetime
 
 from pydantic import BaseModel, Field
 
-from app.schemas.common import ORMBase
-
 
 class DimensionScore(BaseModel):
     dimension: str

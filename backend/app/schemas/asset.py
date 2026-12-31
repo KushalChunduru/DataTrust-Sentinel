@@ -1,12 +1,12 @@
 import uuid
 from datetime import datetime
 
-from pydantic import BaseModel, Field
+from pydantic import Field
 
-from app.schemas.common import ORMBase
+from app.schemas.common import ORMBase, RequestModel
 
 
-class AssetCreate(BaseModel):
+class AssetCreate(RequestModel):
     source_id: uuid.UUID
     name: str = Field(max_length=500)
     fully_qualified_name: str = Field(max_length=1000)
@@ -16,11 +16,12 @@ class AssetCreate(BaseModel):
     tags: list[str] = Field(default_factory=list)
 
 
-class AssetUpdate(BaseModel):
+class AssetUpdate(RequestModel):
     description: str | None = None
     domain: str | None = None
     tags: list[str] | None = None
     owner_id: uuid.UUID | None = None
+    criticality: int | None = Field(None, ge=1, le=4)
 
 
 class AssetResponse(ORMBase):
@@ -37,6 +38,7 @@ class AssetResponse(ORMBase):
     owner_id: uuid.UUID | None
     freshness_status: str
     quality_score: float | None
+    criticality: int = 2
     created_at: datetime
     updated_at: datetime
 
@@ -53,3 +55,16 @@ class ColumnResponse(ORMBase):
     sensitivity_label: str | None
     tags: list[str]
     created_at: datetime
+
+
+class SchemaChangeSummary(ORMBase):
+    id: uuid.UUID
+    asset_id: uuid.UUID
+    asset_name: str
+    change_type: str
+    column_name: str | None
+    previous_value: str | None
+    current_value: str | None
+    severity: str
+    detected_at: datetime
+    acknowledged_at: datetime | None

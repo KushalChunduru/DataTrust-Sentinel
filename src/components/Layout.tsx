@@ -4,10 +4,19 @@ import Sidebar from './Sidebar'
 import Topbar from './Topbar'
 import Breadcrumbs from './Breadcrumbs'
 import type { UserRole } from '../data/types'
+import type { ApiRole } from '../api/types'
+import { useAuthStore } from '../store/authStore'
+
+// Navigation has no viewer entry, so viewers get the analyst's read-only set.
+const ROLE_NAMES: Record<ApiRole, UserRole> = {
+  admin: 'Admin', engineer: 'Engineer', steward: 'Steward', analyst: 'Analyst', viewer: 'Analyst',
+}
 
 export default function Layout() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
-  const [currentRole, setCurrentRole] = useState<UserRole>('Admin')
+  const user = useAuthStore(state => state.user)
+  const [demoRole, setDemoRole] = useState<UserRole>('Admin')
+  const currentRole = user ? ROLE_NAMES[user.role] : demoRole
   const [environment, setEnvironment] = useState<'Production' | 'Staging' | 'Development'>('Production')
   const location = useLocation()
 
@@ -17,7 +26,7 @@ export default function Layout() {
       <div className="flex flex-col flex-1 overflow-hidden">
         <Topbar
           currentRole={currentRole}
-          onRoleChange={setCurrentRole}
+          onRoleChange={setDemoRole}
           environment={environment}
           onEnvironmentChange={setEnvironment}
         />

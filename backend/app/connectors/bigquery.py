@@ -13,7 +13,6 @@ logger = logging.getLogger(__name__)
 
 
 class BigQueryConnector(BaseConnector):
-
     def __init__(self, config: ConnectionConfig, raw_config: dict[str, Any]) -> None:
         super().__init__(config)
         self._raw = raw_config
@@ -26,6 +25,7 @@ class BigQueryConnector(BaseConnector):
             credentials_path = self._raw.get("credentials_path")
             if credentials_path:
                 import os
+
                 os.environ.setdefault("GOOGLE_APPLICATION_CREDENTIALS", credentials_path)
             self._client = bigquery.Client(project=self._raw["project"])
         return self._client
@@ -39,10 +39,7 @@ class BigQueryConnector(BaseConnector):
     async def get_schema(self) -> dict:
         client = self._get_client()
         dataset_id = self._raw.get("dataset")
-        if dataset_id:
-            datasets = [client.dataset(dataset_id)]
-        else:
-            datasets = list(client.list_datasets())
+        datasets = [client.dataset(dataset_id)] if dataset_id else list(client.list_datasets())
         tables_dict: dict[str, list] = {}
         for ds in datasets:
             ds_ref = ds.reference if hasattr(ds, "reference") else ds
@@ -51,11 +48,13 @@ class BigQueryConnector(BaseConnector):
                 tbl = client.get_table(table)
                 cols = []
                 for field in tbl.schema:
-                    cols.append({
-                        "column_name": field.name,
-                        "data_type": field.field_type,
-                        "is_nullable": field.mode != "REQUIRED",
-                    })
+                    cols.append(
+                        {
+                            "column_name": field.name,
+                            "data_type": field.field_type,
+                            "is_nullable": field.mode != "REQUIRED",
+                        }
+                    )
                 tables_dict[full_name] = cols
         return {"project": self._raw["project"], "tables": tables_dict}
 
@@ -69,18 +68,14 @@ class BigQueryConnector(BaseConnector):
         result = list(client.query(query).result())
         return result[0].cnt if result else 0
 
-    async def get_sample(
-        self, table: str, limit: int = 100, budget: QueryBudget | None = None
-    ) -> pd.DataFrame:
+    async def get_sample(self, table: str, limit: int = 100, budget: QueryBudget | None = None) -> pd.DataFrame:
         budget = budget or QueryBudget()
         effective_limit = min(limit, budget.max_rows)
         client = self._get_client()
         query = f"SELECT * FROM `{table}` TABLESAMPLE SYSTEM (1 PERCENT) LIMIT {effective_limit}"
         return client.query(query).result().to_dataframe()
 
-    async def execute_query(
-        self, query: str, budget: QueryBudget | None = None
-    ) -> pd.DataFrame:
+    async def execute_query(self, query: str, budget: QueryBudget | None = None) -> pd.DataFrame:
         budget = budget or QueryBudget()
         self._enforce_read_only(query, budget)
         client = self._get_client()
@@ -95,7 +90,7 @@ class BigQueryConnector(BaseConnector):
 
     async def get_profiling_metrics(self, table: str) -> dict:
         client = self._get_client()
-        total_rows = (await self.get_row_count(table))
+        total_rows = await self.get_row_count(table)
         tbl_ref = client.get_table(table)
         metrics: dict[str, Any] = {"table": table, "total_rows": total_rows, "columns": {}}
         for field in tbl_ref.schema:
@@ -119,12 +114,14 @@ class BigQueryConnector(BaseConnector):
                 stats_result = list(client.query(stats_query).result())
                 if stats_result:
                     s = stats_result[0]
-                    col_metrics.update({
-                        "mean": float(s.mean_val) if s.mean_val else None,
-                        "stddev": float(s.stddev_val) if s.stddev_val else None,
-                        "min": str(s.min_val) if s.min_val is not None else None,
-                        "max": str(s.max_val) if s.max_val is not None else None,
-                    })
+                    col_metrics.update(
+                        {
+                            "mean": float(s.mean_val) if s.mean_val else None,
+                            "stddev": float(s.stddev_val) if s.stddev_val else None,
+                            "min": str(s.min_val) if s.min_val is not None else None,
+                            "max": str(s.max_val) if s.max_val is not None else None,
+                        }
+                    )
             metrics["columns"][cname] = col_metrics
         return metrics
 

@@ -1,95 +1,88 @@
-import { useState, useEffect } from 'react'
 import { Link } from 'react-router-dom'
 import { PieChart, Pie, Cell, ResponsiveContainer, XAxis, YAxis, Tooltip, Area, AreaChart } from 'recharts'
 import { AlertTriangle, TrendingDown, Activity, Database, ShieldCheck, Bug, Wifi, WifiOff } from 'lucide-react'
-import { api } from '../../api/client'
-import { assets as mockAssets, anomalies as mockAnomalies, domainHealth as mockDomainHealth, qualityRules as mockRules } from '../../data/mockData'
 import TrustScoreBadge from '../../components/TrustScoreBadge'
 import StatusBadge from '../../components/StatusBadge'
+import { api } from '../../api/client'
+import { useLive } from '../../api/useLive'
+import { assets as mockAssets, anomalies as mockAnomalies, qualityRules as mockRules } from '../../data/mockData'
+
+interface Summary {
+  sources: number
+  rules: number
+  anomalies: number
+  scores: { id: string; name: string; detail: string; score: number | null }[]
+  trend: { day: string; score: number }[]
+  alerts: { id: string; title: string; at: string; severity: string }[]
+}
+
+const sample: Summary = {
+  sources: 6,
+  rules: mockRules.filter(r => r.isActive).length,
+  anomalies: mockAnomalies.filter(a => a.status === 'Active').length,
+  scores: mockAssets.map(a => ({ id: a.id, name: a.fullName, detail: `${a.domain} · ${a.sourceName}`, score: a.trustScore })),
+  trend: Array.from({ length: 30 }, (_, i) => ({ day: `Dec ${i + 1}`, score: Math.round(82 + Math.sin(i / 5) * 3) })),
+  alerts: mockAnomalies.filter(a => a.status === 'Active').slice(0, 5).map(a => ({
+    id: a.id, title: `${a.assetName} — ${a.metricName}`, at: a.detectedAt, severity: a.severity,
+  })),
+}
+
+async function load(): Promise<Summary> {
+  const [sources, assets, anomalies, rules, domains] = await Promise.all([
+    api.listSources(100),
+    api.listAssets({ limit: 100 }),
+    api.listAnomalies({ status: 'open', limit: 100 }),
+    api.listRules({ limit: 100 }),
+    api.getDomains(),
+  ])
+  const details = await Promise.all(domains.items.map(d => api.getDomainDetail(d.id)))
+  // The overall trend is the domain trends weighted by how many assets each domain holds.
+  const days = new Map<string, { total: number; weight: number }>()
+  for (const detail of details) {
+    for (const point of detail.trend) {
+      const day = days.get(point.date) ?? { total: 0, weight: 0 }
+      day.total += point.trust_score * detail.asset_count
+      day.weight += detail.asset_count
+      days.set(point.date, day)
+    }
+  }
+  return {
+    sources: sources.items.length,
+    rules: rules.items.filter(r => r.enabled).length,
+    anomalies: anomalies.items.length,
+    scores: assets.items.map(a => ({
+      id: a.id, name: a.fully_qualified_name, detail: a.domain ?? '—',
+      score: a.quality_score === null ? null : Math.round(a.quality_score * 100),
+    })),
+    trend: [...days.entries()].sort(([a], [b]) => a.localeCompare(b))
+      .map(([date, d]) => ({ day: date.slice(5), score: Math.round(d.total / Math.max(d.weight, 1)) })),
+    alerts: anomalies.items.slice(0, 5).map(a => ({
+      id: a.id, title: a.description ?? a.metric_name, at: a.detected_at, severity: a.severity,
+    })),
+  }
+}
 
 export default function Overview() {
-  const [live, setLive] = useState(false)
-  const [apiHealth, setApiHealth] = useState<string | null>(null)
-  const [sourcesCount, setSourcesCount] = useState<number | null>(null)
-  const [assetsCount, setAssetsCount] = useState<number | null>(null)
-  const [anomaliesCount, setAnomaliesCount] = useState<number | null>(null)
-  const [incidentsCount, setIncidentsCount] = useState<number | null>(null)
-  const [rulesCount, setRulesCount] = useState<number | null>(null)
-  const [apiAnomalies, setApiAnomalies] = useState<any[]>([])
-  const [apiAssets, setApiAssets] = useState<any[]>([])
+  const { data, live, loading, error } = useLive(load, sample)
+  if (loading) return <p className="text-sm text-medium-grey">Loading</p>
+  if (!data) return <p role="alert" className="text-sm text-error">{error}</p>
 
-  useEffect(() => {
-    let cancelled = false
-    async function load() {
-      try {
-        const h = await api.health()
-        if (cancelled) return
-        if (h.status === 'ok') {
-          setLive(true)
-          setApiHealth(h.timestamp)
-
-          const [src, ast, ano, inc, rul] = await Promise.all([
-            api.listSources(),
-            api.listAssets({ limit: 50 }),
-            api.listAnomalies({ limit: 50 }),
-            api.listIncidents({ limit: 50 }),
-            api.listRules({ limit: 100 }),
-          ])
-          if (cancelled) return
-          setSourcesCount(src.items.length)
-          setAssetsCount(ast.items.length)
-          setAnomaliesCount(ano.items.length)
-          setIncidentsCount(inc.items.length)
-          setRulesCount(rul.items.length)
-          setApiAnomalies(ano.items)
-          setApiAssets(ast.items)
-        }
-      } catch {
-        setLive(false)
-      }
-    }
-    load()
-    return () => { cancelled = true }
-  }, [])
-
-  const assets = apiAssets.length > 0 ? apiAssets : mockAssets
-  const anomalies = apiAnomalies.length > 0 ? apiAnomalies : mockAnomalies
-
-  const globalTrustScore = live && apiAssets.length > 0
-    ? Math.round(apiAssets.reduce((s: number, a: any) => s + (a.quality_score ?? a.trust_score ?? 0), 0) / (apiAssets.length || 1))
-    : Math.round(mockDomainHealth.reduce((s, d) => s + d.trustScore, 0) / mockDomainHealth.length)
-
-  const donutData = live && apiAssets.length > 0
-    ? [
-        { name: 'Healthy (≥85)', value: apiAssets.filter((a: any) => (a.quality_score ?? 0) >= 85).length, color: '#00875A' },
-        { name: 'Warning (70-84)', value: apiAssets.filter((a: any) => (a.quality_score ?? 0) >= 70 && (a.quality_score ?? 0) < 85).length, color: '#FFAB00' },
-        { name: 'Critical (<70)', value: apiAssets.filter((a: any) => (a.quality_score ?? 0) < 70).length, color: '#DE350B' },
-      ]
-    : [
-        { name: 'Healthy (≥85)', value: mockAssets.filter(a => a.trustScore >= 85).length, color: '#00875A' },
-        { name: 'Warning (70-84)', value: mockAssets.filter(a => a.trustScore >= 70 && a.trustScore < 85).length, color: '#FFAB00' },
-        { name: 'Critical (<70)', value: mockAssets.filter(a => a.trustScore < 70).length, color: '#DE350B' },
-      ]
-
-  const trendData = Array.from({ length: 30 }, (_, i) => ({
-    day: `Dec ${i + 1}`,
-    score: 82 + Math.sin(i / 5) * 3 + (i < 20 ? i * 0.15 : (20 - i) * 0.3),
-  }))
-
-  const topDeclining = mockAssets
-    .filter(a => a.trustScoreTrend[a.trustScoreTrend.length - 1] < a.trustScoreTrend[0])
-    .sort((a, b) => (a.trustScoreTrend[a.trustScoreTrend.length - 1] - a.trustScoreTrend[0]) - (b.trustScoreTrend[b.trustScoreTrend.length - 1] - b.trustScoreTrend[0]))
-    .slice(0, 10)
-
-  const recentAlerts = live && apiAnomalies.length > 0
-    ? apiAnomalies.filter((a: any) => a.status === 'open' || a.status === 'active' || a.status === 'Active').slice(0, 5)
-    : mockAnomalies.filter(a => a.status === 'Active').slice(0, 5)
+  const scored = data.scores.filter((a): a is typeof a & { score: number } => a.score !== null)
+  const globalTrustScore = scored.length ? Math.round(scored.reduce((sum, a) => sum + a.score, 0) / scored.length) : '—'
+  const donutData = [
+    { name: 'Healthy (≥85)', value: scored.filter(a => a.score >= 85).length, color: '#00875A' },
+    { name: 'Warning (70-84)', value: scored.filter(a => a.score >= 70 && a.score < 85).length, color: '#FFAB00' },
+    { name: 'Critical (<70)', value: scored.filter(a => a.score < 70).length, color: '#DE350B' },
+  ]
+  const trendData = data.trend
+  const lowest = [...scored].sort((a, b) => a.score - b.score).slice(0, 10)
+  const recentAlerts = data.alerts
 
   const stats = [
-    { label: 'Data Sources', value: sourcesCount ?? mockAssets.length, icon: Database, color: 'text-info' },
-    { label: 'Active Rules', value: rulesCount ?? mockRules.filter(r => r.isActive).length, icon: ShieldCheck, color: 'text-success' },
-    { label: 'Assets', value: assetsCount ?? mockAssets.length, icon: Activity, color: 'text-charcoal' },
-    { label: 'Active Anomalies', value: anomaliesCount ?? mockAnomalies.filter(a => a.status === 'Active').length, icon: Bug, color: 'text-error' },
+    { label: 'Data Sources', value: data.sources, icon: Database, color: 'text-info' },
+    { label: 'Active Rules', value: data.rules, icon: ShieldCheck, color: 'text-success' },
+    { label: 'Assets', value: data.scores.length, icon: Activity, color: 'text-charcoal' },
+    { label: 'Open Anomalies', value: data.anomalies, icon: Bug, color: 'text-error' },
   ]
 
   return (
@@ -157,7 +150,7 @@ export default function Overview() {
                 </linearGradient>
               </defs>
               <XAxis dataKey="day" tick={{ fontSize: 10 }} interval={4} />
-              <YAxis domain={[75, 95]} tick={{ fontSize: 10 }} />
+              <YAxis domain={[0, 100]} tick={{ fontSize: 10 }} />
               <Tooltip />
               <Area type="monotone" dataKey="score" stroke="#E4002B" fill="url(#scoreGrad)" strokeWidth={2} />
             </AreaChart>
@@ -169,18 +162,18 @@ export default function Overview() {
         <div className="bg-white rounded-card p-5 shadow-sm border border-gray-100">
           <div className="flex items-center justify-between mb-4">
             <h2 className="text-sm font-semibold text-charcoal flex items-center gap-2">
-              <TrendingDown size={16} className="text-error" /> Top Declining Assets
+              <TrendingDown size={16} className="text-error" /> Lowest Trust Assets
             </h2>
             <Link to="/assets" className="text-xs text-fujitsu-red hover:underline">View all</Link>
           </div>
           <div className="space-y-2">
-            {topDeclining.map(a => (
+            {lowest.map(a => (
               <Link key={a.id} to={`/assets/${a.id}`} className="flex items-center justify-between py-2 px-3 rounded hover:bg-light-grey">
                 <div>
-                  <p className="text-sm font-medium text-charcoal">{a.fullName}</p>
-                  <p className="text-xs text-medium-grey">{a.domain} · {a.sourceName}</p>
+                  <p className="text-sm font-medium text-charcoal">{a.name}</p>
+                  <p className="text-xs text-medium-grey">{a.detail}</p>
                 </div>
-                <TrustScoreBadge score={a.trustScore} size="sm" />
+                <TrustScoreBadge score={a.score} size="sm" />
               </Link>
             ))}
           </div>
@@ -197,13 +190,11 @@ export default function Overview() {
             {recentAlerts.length === 0 && (
               <p className="text-sm text-medium-grey py-4 text-center">No active anomalies</p>
             )}
-            {recentAlerts.map((a: any) => (
+            {recentAlerts.map(a => (
               <Link key={a.id} to={`/anomalies/${a.id}`} className="flex items-center justify-between py-2 px-3 rounded hover:bg-light-grey">
                 <div className="flex-1 min-w-0">
-                  <p className="text-sm font-medium text-charcoal truncate">
-                    {a.assetName ?? a.asset_name ?? 'Unknown'}{a.columnName || a.column_name ? `.${a.columnName || a.column_name}` : ''} — {a.metricName ?? a.metric_name ?? a.severity}
-                  </p>
-                  <p className="text-xs text-medium-grey">{new Date(a.detectedAt ?? a.detected_at ?? a.created_at).toLocaleString()}</p>
+                  <p className="text-sm font-medium text-charcoal truncate">{a.title}</p>
+                  <p className="text-xs text-medium-grey">{new Date(a.at).toLocaleString()}</p>
                 </div>
                 <StatusBadge status={a.severity} variant="pill" />
               </Link>

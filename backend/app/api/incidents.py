@@ -1,27 +1,30 @@
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import cursor_params, get_default_org_id, get_session
+from app.api.deps import cursor_params, get_session
+from app.auth import require_permission
 from app.models.incident import Incident, IncidentEvent
 from app.schemas.common import CursorPage
 from app.schemas.incident import IncidentCreate, IncidentEventResponse, IncidentResponse, IncidentUpdate
+from app.services.event_bus import EventType, emit
 
 router = APIRouter()
 
 
 @router.get("", response_model=CursorPage[IncidentResponse])
 async def list_incidents(
+    user=require_permission("incidents", "r"),
     status: str | None = Query(None),
     severity: str | None = Query(None),
     pagination: dict = Depends(cursor_params),
     db: AsyncSession = Depends(get_session),
 ):
-    org_id = get_default_org_id()
-    query = select(Incident).where(Incident.org_id == org_id).order_by(Incident.created_at.desc())
+    """List incidents."""
+    query = select(Incident).where(Incident.org_id == user.org_id).order_by(Incident.created_at.desc())
 
     if status:
         query = query.where(Incident.status == status)
@@ -53,10 +56,12 @@ async def list_incidents(
 
 
 @router.post("", response_model=IncidentResponse, status_code=201)
-async def create_incident(body: IncidentCreate, db: AsyncSession = Depends(get_session)):
-    org_id = get_default_org_id()
+async def create_incident(
+    body: IncidentCreate, _auth=require_permission("incidents", "c"), db: AsyncSession = Depends(get_session)
+):
+    """Open an incident."""
     incident = Incident(
-        org_id=org_id,
+        org_id=_auth.org_id,
         title=body.title,
         description=body.description,
         severity=body.severity,
@@ -67,11 +72,20 @@ async def create_incident(body: IncidentCreate, db: AsyncSession = Depends(get_s
     db.add(incident)
     await db.flush()
     await db.refresh(incident)
+    db.add(
+        IncidentEvent(
+            incident_id=incident.id, event_type="created", actor_id=_auth.id, payload={"severity": incident.severity}
+        )
+    )
+    emit(db, EventType.INCIDENT_CREATED, "incident", incident.id, incident.title, severity=incident.severity)
     return IncidentResponse.model_validate(incident)
 
 
 @router.get("/{incident_id}", response_model=IncidentResponse)
-async def get_incident(incident_id: uuid.UUID, db: AsyncSession = Depends(get_session)):
+async def get_incident(
+    incident_id: uuid.UUID, user=require_permission("incidents", "r"), db: AsyncSession = Depends(get_session)
+):
+    """Get one incident."""
     incident = await db.get(Incident, incident_id)
     if not incident:
         raise HTTPException(status_code=404, detail="Incident not found")
@@ -82,8 +96,10 @@ async def get_incident(incident_id: uuid.UUID, db: AsyncSession = Depends(get_se
 async def update_incident(
     incident_id: uuid.UUID,
     body: IncidentUpdate,
+    _auth=require_permission("incidents", "u"),
     db: AsyncSession = Depends(get_session),
 ):
+    """Update an incident's status, severity or assignee."""
     incident = await db.get(Incident, incident_id)
     if not incident:
         raise HTTPException(status_code=404, detail="Incident not found")
@@ -91,7 +107,23 @@ async def update_incident(
     update_data = body.model_dump(exclude_unset=True)
 
     if update_data.get("status") == "resolved" and incident.status != "resolved":
-        update_data["resolved_at"] = datetime.now(timezone.utc)
+        update_data["resolved_at"] = datetime.now(UTC)
+        emit(db, EventType.INCIDENT_RESOLVED, "incident", incident.id, incident.title, severity=incident.severity)
+
+    changes = {
+        field: {"from": str(getattr(incident, field)), "to": str(value)}
+        for field, value in update_data.items()
+        if field != "resolved_at" and getattr(incident, field) != value
+    }
+    if changes:
+        db.add(
+            IncidentEvent(
+                incident_id=incident.id,
+                actor_id=_auth.id,
+                payload=changes,
+                event_type="status_changed" if "status" in changes else "updated",
+            )
+        )
 
     for field, value in update_data.items():
         setattr(incident, field, value)
@@ -104,31 +136,31 @@ async def update_incident(
 @router.get("/{incident_id}/events", response_model=list[IncidentEventResponse])
 async def list_incident_events(
     incident_id: uuid.UUID,
+    user=require_permission("incidents", "r"),
     db: AsyncSession = Depends(get_session),
 ):
+    """Timeline of an incident."""
     result = await db.execute(
-        select(IncidentEvent)
-        .where(IncidentEvent.incident_id == incident_id)
-        .order_by(IncidentEvent.created_at)
+        select(IncidentEvent).where(IncidentEvent.incident_id == incident_id).order_by(IncidentEvent.created_at)
     )
     return [IncidentEventResponse.model_validate(e) for e in result.scalars().all()]
 
 
 @router.get("/dashboard/slo")
-async def slo_dashboard(db: AsyncSession = Depends(get_session)):
-    org_id = get_default_org_id()
+async def slo_dashboard(user=require_permission("incidents", "r"), db: AsyncSession = Depends(get_session)):
+    """Incident counts and response times."""
     result = await db.execute(
         select(
             Incident.severity,
             Incident.status,
             func.count(Incident.id),
         )
-        .where(Incident.org_id == org_id)
+        .where(Incident.org_id == user.org_id)
         .group_by(Incident.severity, Incident.status)
     )
     rows = result.all()
 
-    summary = {}
+    summary: dict[str, dict[str, int]] = {}
     for severity, status, count in rows:
         if severity not in summary:
             summary[severity] = {}

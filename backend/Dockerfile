@@ -17,6 +17,12 @@ RUN --mount=type=cache,target=/var/cache/apt \
 COPY pyproject.toml .
 COPY app/ app/
 RUN pip install --no-cache-dir .
+COPY alembic.ini .
+COPY alembic/ alembic/
+COPY scripts/ scripts/
+RUN mkdir -p /var/lib/datatrust/uploads && useradd --system --no-create-home datatrust \
+    && chown datatrust /var/lib/datatrust/uploads
+USER datatrust
 
 EXPOSE 8000
 
