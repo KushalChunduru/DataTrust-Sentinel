@@ -81,7 +81,8 @@ async def run_schema_check(
     downstream: list[uuid.UUID] = []
     if report.has_changes and db is not None:
         asset = await db.get(Asset, uuid.UUID(asset_id))
-        downstream = await record_schema_changes(db, uuid.UUID(org_id), asset, report)
+        if asset is not None:
+            downstream = await record_schema_changes(db, uuid.UUID(org_id), asset, report)
 
     return {
         "has_changes": report.has_changes,
@@ -118,7 +119,8 @@ async def run_drift_check(
     report = detect_drift_from_profiles(reference_profile, current_profile)
     if db is not None:
         asset = await db.get(Asset, uuid.UUID(asset_id))
-        await record_drift(db, uuid.UUID(org_id), asset, report)
+        if asset is not None:
+            await record_drift(db, uuid.UUID(org_id), asset, report)
 
     return drift_report_to_dict(report)
 
@@ -165,7 +167,7 @@ async def _drift_reference(db: AsyncSession, asset: Asset) -> dict | None:
 async def run_full_pipeline(
     asset_id: str,
     org_id: str,
-    db: AsyncSession | None = None,
+    db: AsyncSession,
     reference_profile: dict | None = None,
     incremental: bool = False,
     on_progress: Callable[[int, str], Awaitable[None]] | None = None,
@@ -177,7 +179,7 @@ async def run_full_pipeline(
     """
     logger.info("Starting full pipeline for asset %s", asset_id)
 
-    asset = await db.get(Asset, uuid.UUID(asset_id)) if db is not None else None
+    asset = await db.get(Asset, uuid.UUID(asset_id))
     asset_type = asset.asset_type if asset else "unknown"
 
     if asset is not None and reference_profile is None:

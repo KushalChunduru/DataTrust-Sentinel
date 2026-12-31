@@ -72,7 +72,7 @@ async def dispatch_webhooks(event: Event, db: AsyncSession) -> None:
     result = await db.execute(
         select(Webhook).where(
             Webhook.enabled.is_(True),
-            Webhook.event_types.any(event.event_type.value),
+            Webhook.event_types.any(event.event_type.value),  # type: ignore[arg-type]  # ARRAY.any takes a value
         )
     )
     webhooks = list(result.scalars().all())

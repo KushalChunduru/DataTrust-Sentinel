@@ -89,8 +89,9 @@ async def _compare(db: AsyncSession, run_a: uuid.UUID, run_b: uuid.UUID, sigmas:
         job = await db.get(Job, run_id)
         if not job or job.job_type != "profile" or not (job.result or {}).get("profile"):
             raise HTTPException(status_code=404, detail=f"Profiling run {run_id} not found")
-        profiles.append(job.result["profile"])
-        asset_ids.append(job.result.get("asset_id"))
+        result = job.result or {}
+        profiles.append(result["profile"])
+        asset_ids.append(str(result.get("asset_id")))
     if asset_ids[0] != asset_ids[1]:
         raise HTTPException(status_code=422, detail="Both runs must belong to the same asset")
 

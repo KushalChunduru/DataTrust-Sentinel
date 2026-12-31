@@ -20,13 +20,13 @@ class CSVConnector(BaseConnector):
         self._raw = raw_config
 
     def _base_path(self) -> str:
-        return self._raw.get("path", ".")
+        return str(self._raw.get("path", "."))
 
     def _delimiter(self) -> str:
-        return self._raw.get("options", {}).get("delimiter", ",")
+        return str(self._raw.get("options", {}).get("delimiter", ","))
 
     def _encoding(self) -> str:
-        return self._raw.get("options", {}).get("encoding", "utf-8")
+        return str(self._raw.get("options", {}).get("encoding", "utf-8"))
 
     async def test_connection(self) -> bool:
         return os.path.isdir(self._base_path())

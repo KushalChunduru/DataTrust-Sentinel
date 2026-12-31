@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -64,7 +65,7 @@ async def evaluate(db: AsyncSession, contract: DataContract, asset: Asset) -> di
     return results
 
 
-async def compliance_pct(db: AsyncSession, contract_id, days: int = WINDOW_DAYS) -> float:
+async def compliance_pct(db: AsyncSession, contract_id: uuid.UUID, days: int = WINDOW_DAYS) -> float:
     row = (
         await db.execute(
             select(func.count(SLACheck.id), func.count(SLACheck.id).filter(SLACheck.compliant.is_(True))).where(

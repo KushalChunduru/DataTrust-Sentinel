@@ -1,5 +1,6 @@
 import uuid
 from datetime import datetime
+from typing import Any
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import IPvAnyAddress
@@ -10,6 +11,7 @@ from app.api.deps import cursor_params, get_session
 from app.api.pagination import apply_cursor
 from app.auth import require_permission
 from app.models.audit import AuditEvent
+from app.models.user import User
 from app.schemas.audit import AuditEventResponse
 from app.schemas.common import CursorPage
 
@@ -26,8 +28,8 @@ async def list_audit_events(
     end_date: datetime | None = Query(None, description="Filter events before this timestamp"),
     pagination: dict = Depends(cursor_params),
     db: AsyncSession = Depends(get_session),
-    _auth=require_permission("audit", "r"),
-):
+    _auth: User = require_permission("audit", "r"),
+) -> Any:
     """Audit trail, filterable by user, action, resource, date and IP address. Entries cannot be changed."""
     org_id = _auth.org_id
     query = select(AuditEvent).where(AuditEvent.org_id == org_id)

@@ -2,6 +2,7 @@
 
 import uuid
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
@@ -12,6 +13,7 @@ from app.api.pagination import apply_cursor
 from app.auth import require_permission
 from app.models.asset import Asset
 from app.models.contract import DataContract, SLABreach, SLACheck
+from app.models.user import User
 from app.schemas.common import CursorPage
 from app.schemas.contract import (
     ContractComplianceResponse,
@@ -35,9 +37,9 @@ async def list_contracts(
     asset_id: uuid.UUID | None = Query(None),
     is_active: bool | None = Query(None),
     pagination: dict = Depends(cursor_params),
-    _auth=require_permission("rules", "r"),
+    _auth: User = require_permission("rules", "r"),
     db: AsyncSession = Depends(get_session),
-):
+) -> Any:
     """List data contracts with their current compliance."""
     query = select(DataContract).where(DataContract.org_id == _auth.org_id)
     if asset_id:
@@ -50,16 +52,19 @@ async def list_contracts(
     has_more = len(items) > pagination["limit"]
     items = items[: pagination["limit"]]
 
-    latest = dict(
-        (
-            await db.execute(
-                select(SLACheck.contract_id, SLACheck.compliant)
-                .where(SLACheck.contract_id.in_([c.id for c in items]))
-                .distinct(SLACheck.contract_id)
-                .order_by(SLACheck.contract_id, SLACheck.checked_at.desc())
-            )
-        ).all()
-    )
+    latest = {
+        row[0]: row[1]
+        for row in (
+            (
+                await db.execute(
+                    select(SLACheck.contract_id, SLACheck.compliant)
+                    .where(SLACheck.contract_id.in_([c.id for c in items]))
+                    .distinct(SLACheck.contract_id)
+                    .order_by(SLACheck.contract_id, SLACheck.checked_at.desc())
+                )
+            ).all()
+        )
+    }
     responses = [ContractResponse.model_validate(c) for c in items]
     for response in responses:
         response.compliant = latest.get(response.id)
@@ -74,9 +79,9 @@ async def list_contracts(
 @router.post("", response_model=ContractResponse, status_code=201)
 async def create_contract(
     body: ContractCreate,
-    _auth=require_permission("rules", "c"),
+    _auth: User = require_permission("rules", "c"),
     db: AsyncSession = Depends(get_session),
-):
+) -> Any:
     """Create a data contract with SLA targets for an asset."""
     asset = await db.get(Asset, body.asset_id)
     if not asset:
@@ -95,9 +100,9 @@ async def create_contract(
 @router.get("/{contract_id}", response_model=ContractResponse)
 async def get_contract(
     contract_id: uuid.UUID,
-    _auth=require_permission("rules", "r"),
+    _auth: User = require_permission("rules", "r"),
     db: AsyncSession = Depends(get_session),
-):
+) -> Any:
     """Get one data contract."""
     contract = await db.get(DataContract, contract_id)
     if not contract:
@@ -109,9 +114,9 @@ async def get_contract(
 async def update_contract(
     contract_id: uuid.UUID,
     body: ContractUpdate,
-    _auth=require_permission("rules", "u"),
+    _auth: User = require_permission("rules", "u"),
     db: AsyncSession = Depends(get_session),
-):
+) -> Any:
     """Update a data contract."""
     contract = await db.get(DataContract, contract_id)
     if not contract:
@@ -128,9 +133,9 @@ async def update_contract(
 @router.get("/{contract_id}/compliance", response_model=ContractComplianceResponse)
 async def check_compliance(
     contract_id: uuid.UUID,
-    _auth=require_permission("rules", "r"),
+    _auth: User = require_permission("rules", "r"),
     db: AsyncSession = Depends(get_session),
-):
+) -> Any:
     """Compliance history of a contract over the last 30 days."""
     contract = await db.get(DataContract, contract_id)
     if not contract:
@@ -158,7 +163,7 @@ async def check_compliance(
         .all()
     )
 
-    def value(name: str, key: str):
+    def value(name: str, key: str) -> Any:
         return results.get(name, {}).get(key)
 
     return ContractComplianceResponse(
@@ -188,9 +193,9 @@ async def check_compliance(
 async def list_breaches(
     contract_id: uuid.UUID,
     pagination: dict = Depends(cursor_params),
-    _auth=require_permission("rules", "r"),
+    _auth: User = require_permission("rules", "r"),
     db: AsyncSession = Depends(get_session),
-):
+) -> Any:
     """SLA breaches recorded against a contract."""
     contract = await db.get(DataContract, contract_id)
     if not contract:

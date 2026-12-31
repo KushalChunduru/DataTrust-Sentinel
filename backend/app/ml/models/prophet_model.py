@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -37,7 +38,7 @@ class ProphetDetector:
         self.interval_width = interval_width
         self.changepoint_prior_scale = changepoint_prior_scale
         self.seasonality_mode = seasonality_mode
-        self._model = None
+        self._model: Any = None
         self._fitted = False
 
     def fit(self, timestamps: list, values: list[float]) -> ProphetDetector:

@@ -38,7 +38,7 @@ async def contamination_for(db: AsyncSession, asset_id: uuid.UUID) -> float:
         .limit(1)
     )
     params = result.scalar_one_or_none() or {}
-    return params.get("contamination", settings.ANOMALY_DETECTION_CONTAMINATION)
+    return float(params.get("contamination", settings.ANOMALY_DETECTION_CONTAMINATION))
 
 
 def _series_from(profile: dict[str, Any]) -> list[tuple[str, str | None, float]]:
@@ -61,7 +61,7 @@ async def detect_for_asset(
 ) -> dict[str, Any]:
     """Compare this profile with past ones, open anomalies for outliers and extend the history."""
     result = await db.execute(select(Column.name, Column.id).where(Column.asset_id == asset.id))
-    column_ids = dict(result.all())
+    column_ids = {row[0]: row[1] for row in result.all()}
     detector = AnomalyDetector(contamination=await contamination_for(db, asset.id))
     now = datetime.now(UTC)
     created: list[Anomaly] = []
@@ -118,7 +118,7 @@ async def detect_for_asset(
             EventType.ANOMALY_DETECTED,
             "anomaly",
             anomaly.id,
-            anomaly.description,
+            anomaly.description or "",
             severity=anomaly.severity,
             asset_id=str(asset.id),
             asset_name=asset.name,
@@ -131,8 +131,8 @@ async def related_schema_changes(db: AsyncSession, anomaly: Anomaly) -> list[Sch
     seen = {anomaly.asset_id}
     frontier = [anomaly.asset_id]
     while frontier:
-        result = await db.execute(select(LineageEdge.source_asset_id).where(LineageEdge.target_asset_id.in_(frontier)))
-        frontier = [i for i in set(result.scalars().all()) if i not in seen]
+        parents = await db.execute(select(LineageEdge.source_asset_id).where(LineageEdge.target_asset_id.in_(frontier)))
+        frontier = [i for i in set(parents.scalars().all()) if i not in seen]
         seen.update(frontier)
     result = await db.execute(
         select(SchemaChangeEvent)

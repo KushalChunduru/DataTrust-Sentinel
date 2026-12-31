@@ -22,7 +22,7 @@ async def record_drift(db: AsyncSession, org_id: uuid.UUID, asset: Asset, report
     One anomaly is kept open per drifting column. Returns the number created.
     """
     result = await db.execute(select(Column.name, Column.id).where(Column.asset_id == asset.id))
-    column_ids = dict(result.all())
+    column_ids = {row[0]: row[1] for row in result.all()}
     now = datetime.now(UTC)
 
     for metric in drift_to_metrics(report):

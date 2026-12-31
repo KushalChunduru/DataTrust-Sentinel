@@ -1,5 +1,7 @@
 import uuid
 from collections import deque
+from collections.abc import Sequence
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
@@ -10,6 +12,7 @@ from app.api.pagination import apply_cursor
 from app.auth import require_permission
 from app.models.asset import Asset
 from app.models.lineage import LineageEdge, LineageEvent
+from app.models.user import User
 from app.schemas.common import CursorPage
 from app.schemas.lineage import (
     ImpactNode,
@@ -17,6 +20,7 @@ from app.schemas.lineage import (
     LineageGraph,
     LineageIngestResponse,
     LineageNode,
+    OpenLineageDataset,
     OpenLineageEvent,
 )
 from app.services.cache import get_or_set
@@ -27,14 +31,14 @@ router = APIRouter()
 @router.get("/graph", response_model=LineageGraph)
 async def get_lineage_graph(
     db: AsyncSession = Depends(get_session),
-    _auth=require_permission("lineage", "r"),
-):
+    _auth: User = require_permission("lineage", "r"),
+) -> Any:
     """The full lineage graph."""
 
     async def build() -> LineageGraph:
         edges = list((await db.execute(select(LineageEdge).order_by(LineageEdge.created_at))).scalars().all())
         asset_ids = {e.source_asset_id for e in edges} | {e.target_asset_id for e in edges}
-        assets = []
+        assets: Sequence[Asset] = []
         if asset_ids:
             assets = (await db.execute(select(Asset).where(Asset.id.in_(asset_ids)))).scalars().all()
         return LineageGraph(
@@ -101,8 +105,8 @@ async def _bfs_traversal(
 async def get_downstream_impact(
     asset_id: uuid.UUID,
     db: AsyncSession = Depends(get_session),
-    _auth=require_permission("lineage", "r"),
-):
+    _auth: User = require_permission("lineage", "r"),
+) -> Any:
     """Everything downstream of an asset, with hop distance."""
     return await _bfs_traversal(db, asset_id, "downstream")
 
@@ -111,13 +115,13 @@ async def get_downstream_impact(
 async def get_upstream_lineage(
     asset_id: uuid.UUID,
     db: AsyncSession = Depends(get_session),
-    _auth=require_permission("lineage", "r"),
-):
+    _auth: User = require_permission("lineage", "r"),
+) -> Any:
     """Everything upstream of an asset, with hop distance."""
     return await _bfs_traversal(db, asset_id, "upstream")
 
 
-async def _resolve(db: AsyncSession, dataset) -> Asset | None:
+async def _resolve(db: AsyncSession, dataset: OpenLineageDataset) -> Asset | None:
     for reference in (f"{dataset.namespace}.{dataset.name}", dataset.name):
         found = await db.execute(
             select(Asset).where(Asset.fully_qualified_name == reference).order_by(Asset.created_at).limit(1)
@@ -132,8 +136,8 @@ async def _resolve(db: AsyncSession, dataset) -> Asset | None:
 async def ingest_openlineage_event(
     body: OpenLineageEvent,
     db: AsyncSession = Depends(get_session),
-    _auth=require_permission("lineage", "c"),
-):
+    _auth: User = require_permission("lineage", "c"),
+) -> Any:
     """Accept an OpenLineage RunEvent, keep it as received and update the lineage edges."""
     record = LineageEvent(
         event_type=body.eventType,
@@ -145,7 +149,9 @@ async def ingest_openlineage_event(
     )
     db.add(record)
 
-    sources, targets, unresolved = [], [], []
+    sources: list[Asset] = []
+    targets: list[Asset] = []
+    unresolved: list[str] = []
     for datasets, found in ((body.inputs, sources), (body.outputs, targets)):
         for dataset in datasets:
             asset = await _resolve(db, dataset)
@@ -196,8 +202,8 @@ async def list_edges(
     target_asset_id: uuid.UUID | None = None,
     pagination: dict = Depends(cursor_params),
     db: AsyncSession = Depends(get_session),
-    _auth=require_permission("lineage", "r"),
-):
+    _auth: User = require_permission("lineage", "r"),
+) -> Any:
     """List lineage edges."""
     query = select(LineageEdge)
 
@@ -225,8 +231,8 @@ async def list_edges(
 async def delete_edge(
     edge_id: uuid.UUID,
     db: AsyncSession = Depends(get_session),
-    _auth=require_permission("lineage", "d"),
-):
+    _auth: User = require_permission("lineage", "d"),
+) -> None:
     """Remove a stale lineage edge."""
     edge = await db.get(LineageEdge, edge_id)
     if not edge:

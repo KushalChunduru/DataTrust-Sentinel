@@ -226,7 +226,7 @@ def detect_drift_from_profiles(
 def _is_identifier(col: dict) -> bool:
     """Near-unique text columns have no meaningful category distribution."""
     non_null = col.get("row_count", 0) - col.get("null_count", 0)
-    return non_null > 20 and col.get("unique_count", 0) > 0.9 * non_null
+    return bool(non_null > 20 and col.get("unique_count", 0) > 0.9 * non_null)
 
 
 def _category_counts(col: dict, keys: list[str]) -> NDArray:

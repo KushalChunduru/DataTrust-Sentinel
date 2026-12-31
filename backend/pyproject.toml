@@ -69,7 +69,7 @@ per-file-ignores = { "scripts/seed_data.py" = ["E501"], "app/services/report_gen
 python_version = "3.11"
 explicit_package_bases = true
 mypy_path = "."
-warn_return_any = false
+warn_return_any = true
 plugins = ["pydantic.mypy"]
 ignore_missing_imports = true
 check_untyped_defs = true
@@ -82,3 +82,20 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "session"
 asyncio_default_test_loop_scope = "session"
 testpaths = ["tests"]
+
+# The prompt asks for fully annotated definitions in new code: these modules arrived with the backend pipeline work.
+[[tool.mypy.overrides]]
+module = [
+    "app.errors",
+    "app.api.audit", "app.api.classification", "app.api.contracts", "app.api.domains", "app.api.jobs",
+    "app.api.lineage", "app.api.webhooks",
+    "app.ml.drift", "app.ml.feedback",
+    "app.scheduler.periodic",
+    "app.services.anomaly_service", "app.services.cache", "app.services.data_access", "app.services.data_contracts",
+    "app.services.drift_service", "app.services.event_bus", "app.services.gx_exporter", "app.services.job_runner",
+    "app.services.metrics_store", "app.services.profile_comparator", "app.services.rule_engine",
+    "app.services.rule_templates", "app.services.sampler", "app.services.schema_tracker", "app.services.subscribers",
+    "app.services.validation", "app.services.webhook",
+]
+disallow_untyped_defs = true
+disallow_incomplete_defs = true

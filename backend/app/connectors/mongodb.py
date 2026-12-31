@@ -31,7 +31,7 @@ class MongoDBConnector(BaseConnector):
     async def test_connection(self) -> bool:
         client = await self._get_client()
         result = await client[self._db()].command("ping")
-        return result.get("ok") == 1.0
+        return bool(result.get("ok") == 1.0)
 
     async def get_schema(self) -> dict:
         client = await self._get_client()
@@ -58,11 +58,11 @@ class MongoDBConnector(BaseConnector):
 
     async def get_tables(self) -> list[str]:
         client = await self._get_client()
-        return await client[self._db()].list_collection_names()
+        return list(await client[self._db()].list_collection_names())
 
     async def get_row_count(self, table: str) -> int:
         client = await self._get_client()
-        return await client[self._db()][table].estimated_document_count()
+        return int(await client[self._db()][table].estimated_document_count())
 
     async def get_sample(self, table: str, limit: int = 100, budget: QueryBudget | None = None) -> pd.DataFrame:
         budget = budget or QueryBudget()

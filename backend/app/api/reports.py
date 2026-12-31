@@ -42,22 +42,28 @@ def _report_dir() -> Path:
 async def _report_data(db: AsyncSession, asset: Asset) -> dict:
     trust = await compute_trust(db, asset)
     statuses = [status for _, status in await latest_statuses(db, asset.id)]
-    anomalies = dict(
-        (
-            await db.execute(
-                select(Anomaly.status, func.count()).where(Anomaly.asset_id == asset.id).group_by(Anomaly.status)
-            )
-        ).all()
-    )
-    incidents = dict(
-        (
-            await db.execute(
-                select(Incident.status, func.count())
-                .where(Incident.linked_asset_ids.any(asset.id))
-                .group_by(Incident.status)
-            )
-        ).all()
-    )
+    anomalies = {
+        row[0]: row[1]
+        for row in (
+            (
+                await db.execute(
+                    select(Anomaly.status, func.count()).where(Anomaly.asset_id == asset.id).group_by(Anomaly.status)
+                )
+            ).all()
+        )
+    }
+    incidents = {
+        row[0]: row[1]
+        for row in (
+            (
+                await db.execute(
+                    select(Incident.status, func.count())
+                    .where(Incident.linked_asset_ids.any(asset.id))  # type: ignore[arg-type]  # ARRAY.any takes a value
+                    .group_by(Incident.status)
+                )
+            ).all()
+        )
+    }
     snapshots = await recent_snapshots(db, asset.id, 1)
     profile = snapshots[0].columns_json if snapshots else {}
     return build_report_data(
@@ -98,9 +104,14 @@ def _render(data: dict, fmt: str) -> bytes:
 async def _write_report(job_id: uuid.UUID, asset_id: uuid.UUID, fmt: str) -> None:
     async with async_session_factory() as db:
         job = await db.get(Job, job_id)
+        if job is None:
+            return
         job.status, job.started_at = "running", datetime.now(UTC)
         try:
-            content = _render(await _report_data(db, await db.get(Asset, asset_id)), fmt)
+            asset = await db.get(Asset, asset_id)
+            if asset is None:
+                raise LookupError("Asset no longer exists")
+            content = _render(await _report_data(db, asset), fmt)
             # Without the PDF library the generator returns HTML; name the file for what it holds.
             if fmt == "pdf" and not content.startswith(b"%PDF"):
                 fmt = "html"

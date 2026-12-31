@@ -49,11 +49,11 @@ class SchemaChangeReport:
 
 
 def _column_name(col: dict[str, Any]) -> str:
-    return col.get("column_name", col.get("name", ""))
+    return str(col.get("column_name", col.get("name", "")))
 
 
 def _column_type(col: dict[str, Any]) -> str:
-    return col.get("logical_type") or col.get("data_type", "unknown")
+    return str(col.get("logical_type") or col.get("data_type", "unknown"))
 
 
 def compute_schema_hash(columns: list[dict[str, Any]]) -> str:

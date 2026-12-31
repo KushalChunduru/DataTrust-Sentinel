@@ -106,7 +106,7 @@ async def export_gx(
     )
     rules = result.scalars().all()
     names = await db.execute(select(Column.id, Column.name).where(Column.asset_id == asset_id))
-    column_names = dict(names.all())
+    column_names = {row[0]: row[1] for row in names.all()}
     rules_data = [
         {
             "id": str(r.id),

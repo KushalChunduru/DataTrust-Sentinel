@@ -19,14 +19,14 @@ logger = logging.getLogger(__name__)
 async def get_model_performance(db: AsyncSession, asset_id: str | None = None) -> dict[str, Any]:
     query = select(
         AnomalyFeedback.label,
-        func.count(AnomalyFeedback.id).label("count"),
+        func.count(AnomalyFeedback.id).label("verdicts"),
     ).group_by(AnomalyFeedback.label)
 
     if asset_id:
         query = query.join(Anomaly, AnomalyFeedback.anomaly_id == Anomaly.id).where(Anomaly.asset_id == asset_id)
 
     result = await db.execute(query)
-    counts = {row.label: row.count for row in result.all()}
+    counts = {row.label: row.verdicts for row in result.all()}
 
     tp = counts.get("TP", 0)
     fp = counts.get("FP", 0)
@@ -66,9 +66,9 @@ def _scores(tp: int, fp: int) -> dict[str, Any]:
     }
 
 
-async def _grouped(db: AsyncSession, key, asset_id: str | None) -> dict[Any, dict[str, int]]:
+async def _grouped(db: AsyncSession, key: Any, asset_id: str | None) -> dict[Any, dict[str, int]]:
     query = (
-        select(key.label("key"), AnomalyFeedback.label, func.count(AnomalyFeedback.id).label("count"))
+        select(key.label("key"), AnomalyFeedback.label, func.count(AnomalyFeedback.id).label("verdicts"))
         .join(Anomaly, AnomalyFeedback.anomaly_id == Anomaly.id)
         .group_by(key, AnomalyFeedback.label)
     )
@@ -76,7 +76,7 @@ async def _grouped(db: AsyncSession, key, asset_id: str | None) -> dict[Any, dic
         query = query.where(Anomaly.asset_id == asset_id)
     groups: dict[Any, dict[str, int]] = {}
     for row in (await db.execute(query)).all():
-        groups.setdefault(row.key, {})[row.label] = row.count
+        groups.setdefault(row.key, {})[row.label] = row.verdicts
     return groups
 
 

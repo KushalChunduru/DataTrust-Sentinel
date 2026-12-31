@@ -43,7 +43,7 @@ class SnowflakeConnector(BaseConnector):
         cur = conn.cursor()
         try:
             cur.execute("SELECT 1")
-            return cur.fetchone()[0] == 1
+            return bool(cur.fetchone()[0] == 1)
         finally:
             cur.close()
 
@@ -81,7 +81,7 @@ class SnowflakeConnector(BaseConnector):
         cur = conn.cursor()
         try:
             cur.execute(f'SELECT COUNT(*) FROM "{table}"')
-            return cur.fetchone()[0]
+            return int(cur.fetchone()[0])
         finally:
             cur.close()
 

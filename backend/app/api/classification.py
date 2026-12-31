@@ -1,6 +1,7 @@
 import logging
 import uuid
 from datetime import UTC, datetime
+from typing import Any
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from sqlalchemy import delete, func, select
@@ -15,6 +16,7 @@ from app.logging_config import redact_text
 from app.models.asset import Asset, Column
 from app.models.classification import Classification, SensitivityLabel
 from app.models.job import Job
+from app.models.user import User
 from app.schemas.classification import (
     ClassificationLabelOverride,
     ClassificationResponse,
@@ -67,8 +69,8 @@ async def list_classification_scans(
     min_confidence: float | None = None,
     pagination: dict = Depends(cursor_params),
     db: AsyncSession = Depends(get_session),
-    _auth=require_permission("classification", "r"),
-):
+    _auth: User = require_permission("classification", "r"),
+) -> Any:
     """Classification results per column."""
     query = (
         select(
@@ -223,8 +225,12 @@ async def _run_classification_scan(asset_id: uuid.UUID, job_id: uuid.UUID) -> No
     # Runs after the request has finished, so it needs its own session.
     async with async_session_factory() as db:
         job = await db.get(Job, job_id)
+        if job is None:
+            return
         try:
             asset = await db.get(Asset, asset_id)
+            if asset is None:
+                raise LookupError("Asset no longer exists")
             found = await _classify_asset(db, asset, job_id)
             job.status = "completed"
             job.progress_percent = 100
@@ -236,6 +242,8 @@ async def _run_classification_scan(asset_id: uuid.UUID, job_id: uuid.UUID) -> No
             logger.exception("Classification scan failed for asset %s", asset_id)
             await db.rollback()
             job = await db.get(Job, job_id)
+            if job is None:
+                return
             job.status = "failed"
             job.error_message = redact_text(str(exc))[:500]
             job.completed_at = datetime.now(UTC)
@@ -248,8 +256,8 @@ async def trigger_classification_scan(
     body: ClassificationScanRequest,
     background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_session),
-    _auth=require_permission("classification", "c"),
-):
+    _auth: User = require_permission("classification", "c"),
+) -> Any:
     """Classify an asset's columns from names, statistics and match counts. Raw values are never collected."""
     asset = await db.get(Asset, body.asset_id)
     if not asset:
@@ -272,8 +280,8 @@ async def trigger_classification_scan(
 @router.get("/labels", response_model=list[SensitivityLabelWithCount])
 async def list_sensitivity_labels(
     db: AsyncSession = Depends(get_session),
-    _auth=require_permission("classification", "r"),
-):
+    _auth: User = require_permission("classification", "r"),
+) -> Any:
     """Sensitivity labels with the number of columns at each level."""
 
     async def build() -> list[SensitivityLabelWithCount]:
@@ -310,8 +318,8 @@ async def list_sensitivity_labels(
 @router.get("/compliance", response_model=list[ComplianceMapping])
 async def get_compliance_mappings(
     db: AsyncSession = Depends(get_session),
-    _auth=require_permission("classification", "r"),
-):
+    _auth: User = require_permission("classification", "r"),
+) -> Any:
     """Classified columns mapped to DPDP, GDPR, HIPAA and PCI DSS with handling requirements."""
     query = (
         select(
@@ -359,8 +367,8 @@ async def override_classification_label(
     column_id: uuid.UUID,
     body: ClassificationLabelOverride,
     db: AsyncSession = Depends(get_session),
-    _auth=require_permission("classification", "u"),
-):
+    _auth: User = require_permission("classification", "u"),
+) -> Any:
     """Override or confirm a column's label (steward)."""
     column = await db.get(Column, column_id)
     if not column:

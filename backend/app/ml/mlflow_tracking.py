@@ -55,7 +55,7 @@ def start_detection_run(
             **{f"model_{k}": str(v) for k, v in model_params.items()},
         }
     )
-    return run.info.run_id
+    return str(run.info.run_id)
 
 
 def log_detection_metrics(
@@ -99,7 +99,7 @@ def register_model(
         return None
     uri = model_uri or f"runs:/{run_id}/model"
     result = mlflow.register_model(uri, model_name)
-    return result.version
+    return str(result.version)
 
 
 def end_detection_run(

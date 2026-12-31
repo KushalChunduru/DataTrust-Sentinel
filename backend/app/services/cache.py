@@ -67,7 +67,7 @@ async def get_or_set(namespace: str, key: str, build: Callable[[], Awaitable[Any
     return result
 
 
-def cached(ttl: int | None = None, key_builder: Callable[..., str] | None = None, namespace: str = "dashboard"):
+def cached(ttl: int | None = None, key_builder: Callable[..., str] | None = None, namespace: str = "dashboard") -> Any:
     """Decorator form: ``@cached(ttl=60, key_builder=lambda asset_id: f"trust:{asset_id}")``."""
 
     def decorator(fn: Callable) -> Callable:

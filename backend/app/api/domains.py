@@ -1,5 +1,6 @@
 import uuid
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import delete, func, select
@@ -14,6 +15,7 @@ from app.models.contract import DataContract, SLABreach
 from app.models.domain import Domain, DomainAsset
 from app.models.metric import MetricDefinition, MetricValue
 from app.models.rule import Rule
+from app.models.user import User
 from app.models.validation import ValidationResult
 from app.schemas.common import CursorPage
 from app.schemas.domain import (
@@ -34,7 +36,7 @@ router = APIRouter()
 TREND_DAYS = 30
 
 
-def _weighted_trust():
+def _weighted_trust() -> Any:
     """Σ(criticality × trust) / Σ(criticality), on the 0-100 scale. Unscored assets are left out."""
     return (
         func.sum(Asset.criticality * Asset.quality_score)
@@ -43,7 +45,7 @@ def _weighted_trust():
     )
 
 
-def _rounded(value) -> float | None:
+def _rounded(value: Any) -> float | None:
     return None if value is None else round(float(value), 2)
 
 
@@ -51,8 +53,8 @@ def _rounded(value) -> float | None:
 async def list_domains(
     pagination: dict = Depends(cursor_params),
     db: AsyncSession = Depends(get_session),
-    _auth=require_permission("domains", "r"),
-):
+    _auth: User = require_permission("domains", "r"),
+) -> Any:
     """Domains with criticality-weighted trust scores."""
 
     async def build() -> CursorPage[DomainResponse]:
@@ -101,11 +103,11 @@ async def _assets(db: AsyncSession, domain_id: uuid.UUID) -> list[Asset]:
 
 
 def _domain_trust(assets: list[Asset]) -> float | None:
-    scored = [a for a in assets if a.quality_score is not None]
-    weight = sum(a.criticality for a in scored)
+    scored = [(a.criticality, a.quality_score) for a in assets if a.quality_score is not None]
+    weight = sum(criticality for criticality, _ in scored)
     if not weight:
         return None
-    return round(sum(a.criticality * a.quality_score for a in scored) / weight * 100, 2)
+    return round(sum(criticality * score for criticality, score in scored) / weight * 100, 2)
 
 
 async def _latest_rule_statuses(db: AsyncSession, asset_ids: list[uuid.UUID]) -> list[tuple[str, str | None]]:
@@ -179,8 +181,8 @@ def _to_response(domain: Domain, assets: list[Asset]) -> DomainResponse:
 async def get_domain(
     domain_id: uuid.UUID,
     db: AsyncSession = Depends(get_session),
-    _auth=require_permission("domains", "r"),
-):
+    _auth: User = require_permission("domains", "r"),
+) -> Any:
     """Domain detail: assets, dimension breakdown and 30-day trend."""
     domain = await _get_domain(db, domain_id)
     assets = await _assets(db, domain_id)
@@ -221,8 +223,8 @@ async def get_domain(
 async def create_domain(
     body: DomainCreate,
     db: AsyncSession = Depends(get_session),
-    _auth=require_permission("domains", "c"),
-):
+    _auth: User = require_permission("domains", "c"),
+) -> Any:
     """Create a domain with its own dimension weights."""
     await _ensure_name_free(db, body.name)
     domain = Domain(
@@ -244,8 +246,8 @@ async def update_domain(
     domain_id: uuid.UUID,
     body: DomainUpdate,
     db: AsyncSession = Depends(get_session),
-    _auth=require_permission("domains", "u"),
-):
+    _auth: User = require_permission("domains", "u"),
+) -> Any:
     """Update a domain's name, owner or weights."""
     domain = await _get_domain(db, domain_id)
 
@@ -286,8 +288,8 @@ async def _slo_compliance(db: AsyncSession, asset_ids: list[uuid.UUID]) -> float
 async def get_domain_health(
     domain_id: uuid.UUID,
     db: AsyncSession = Depends(get_session),
-    _auth=require_permission("domains", "r"),
-):
+    _auth: User = require_permission("domains", "r"),
+) -> Any:
     """Asset count, passing rules, open anomalies and SLO compliance."""
     domain = await _get_domain(db, domain_id)
     assets = await _assets(db, domain_id)

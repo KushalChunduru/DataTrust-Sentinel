@@ -33,13 +33,13 @@ class S3ParquetConnector(BaseConnector):
         return self._s3
 
     def _bucket(self) -> str:
-        return self._raw["bucket"]
+        return str(self._raw["bucket"])
 
     def _prefix(self) -> str:
-        return self._raw.get("prefix", "")
+        return str(self._raw.get("prefix", ""))
 
     def _format(self) -> str:
-        return self._raw.get("format", "parquet")
+        return str(self._raw.get("format", "parquet"))
 
     async def test_connection(self) -> bool:
         s3 = self._get_s3()

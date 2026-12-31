@@ -1,6 +1,7 @@
 """Webhook registration and delivery endpoints."""
 
 import uuid
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
@@ -8,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import cursor_params, get_session
 from app.auth import require_permission
+from app.models.user import User
 from app.models.webhook import Webhook, WebhookDelivery
 from app.schemas.common import CursorPage
 from app.schemas.webhook import WebhookCreate, WebhookDeliveryResponse, WebhookResponse, WebhookUpdate
@@ -19,8 +21,8 @@ router = APIRouter()
 async def list_webhooks(
     pagination: dict = Depends(cursor_params),
     db: AsyncSession = Depends(get_session),
-    _auth=require_permission("alert_channels", "r"),
-):
+    _auth: User = require_permission("alert_channels", "r"),
+) -> Any:
     """List webhooks."""
     org_id = _auth.org_id
     query = select(Webhook).where(Webhook.org_id == org_id).order_by(Webhook.created_at.desc())
@@ -41,8 +43,8 @@ async def list_webhooks(
 async def create_webhook(
     body: WebhookCreate,
     db: AsyncSession = Depends(get_session),
-    _auth=require_permission("alert_channels", "c"),
-):
+    _auth: User = require_permission("alert_channels", "c"),
+) -> Any:
     """Register a signed outbound webhook."""
     org_id = _auth.org_id
     wh = Webhook(
@@ -61,8 +63,8 @@ async def create_webhook(
 async def get_webhook(
     webhook_id: uuid.UUID,
     db: AsyncSession = Depends(get_session),
-    _auth=require_permission("alert_channels", "r"),
-):
+    _auth: User = require_permission("alert_channels", "r"),
+) -> Any:
     """Get one webhook."""
     wh = await db.get(Webhook, webhook_id)
     if not wh:
@@ -75,8 +77,8 @@ async def update_webhook(
     webhook_id: uuid.UUID,
     body: WebhookUpdate,
     db: AsyncSession = Depends(get_session),
-    _auth=require_permission("alert_channels", "u"),
-):
+    _auth: User = require_permission("alert_channels", "u"),
+) -> Any:
     """Update a webhook."""
     wh = await db.get(Webhook, webhook_id)
     if not wh:
@@ -92,8 +94,8 @@ async def update_webhook(
 async def delete_webhook(
     webhook_id: uuid.UUID,
     db: AsyncSession = Depends(get_session),
-    _auth=require_permission("alert_channels", "d"),
-):
+    _auth: User = require_permission("alert_channels", "d"),
+) -> None:
     """Delete a webhook."""
     wh = await db.get(Webhook, webhook_id)
     if not wh:
@@ -106,8 +108,8 @@ async def list_webhook_deliveries(
     webhook_id: uuid.UUID,
     pagination: dict = Depends(cursor_params),
     db: AsyncSession = Depends(get_session),
-    _auth=require_permission("alert_channels", "r"),
-):
+    _auth: User = require_permission("alert_channels", "r"),
+) -> Any:
     """Delivery log of a webhook."""
     query = (
         select(WebhookDelivery)

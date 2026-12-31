@@ -66,7 +66,7 @@ def _is_stationary(values: NDArray[np.float64]) -> bool:
         if len(clean) < 20:
             return True
         result = adfuller(clean, autolag="AIC")
-        return result[1] < 0.05  # p-value < 0.05 means stationary
+        return bool(result[1] < 0.05)  # p-value < 0.05 means stationary
     except Exception:
         return True
 

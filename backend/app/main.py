@@ -4,6 +4,7 @@ import asyncio
 import logging
 import signal
 from contextlib import asynccontextmanager
+from functools import partial
 from types import SimpleNamespace
 
 from fastapi import FastAPI
@@ -48,10 +49,10 @@ async def warm_cache() -> None:
                 .all()
             )
             for asset in assets:
-                await get_or_set("trust_scores", str(asset.id), lambda a=asset: build_trust_score(db, a))
+                await get_or_set("trust_scores", str(asset.id), partial(build_trust_score, db, asset))
             # The dashboard's first page of domains, under the same key the endpoint reads.
             user = SimpleNamespace(org_id=get_default_org_id())
-            await list_domains(pagination={"cursor": None, "limit": 50}, db=db, _auth=user)
+            await list_domains(pagination={"cursor": None, "limit": 50}, db=db, _auth=user)  # type: ignore[arg-type]  # only org_id is read
     except Exception:
         logger.warning("Cache warming skipped", exc_info=True)
 

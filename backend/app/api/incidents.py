@@ -160,7 +160,7 @@ async def slo_dashboard(user=require_permission("incidents", "r"), db: AsyncSess
     )
     rows = result.all()
 
-    summary = {}
+    summary: dict[str, dict[str, int]] = {}
     for severity, status, count in rows:
         if severity not in summary:
             summary[severity] = {}

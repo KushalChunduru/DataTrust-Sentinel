@@ -110,13 +110,13 @@ async def _send(channel: AlertChannel, message: str, severity: str, subject: str
         body = f"<h3>{html.escape(subject)}</h3><p>{html.escape(message)}</p>"
         return bool(recipients) and await send_email_alert(recipients, subject, body)
     if channel.channel_type == "slack":
-        url = config.get("webhook_url")
+        url = str(config.get("webhook_url") or "")
         return bool(url) and await _send_slack(url, message, severity)
     if channel.channel_type == "teams":
-        url = config.get("webhook_url")
+        url = str(config.get("webhook_url") or "")
         return bool(url) and await _send_teams(url, message, severity)
     if channel.channel_type == "pagerduty":
-        key = config.get("routing_key")
+        key = str(config.get("routing_key") or "")
         return bool(key) and await _send_pagerduty(key, message, severity, dedup_key=dedup_key)
     return False
 
@@ -127,7 +127,7 @@ _local_digest: dict[str, list[str]] = {}
 
 async def _buffer_for_digest(channel_id: str, message: str) -> None:
     try:
-        await get_redis().rpush(DIGEST_PREFIX + channel_id, message)
+        await get_redis().rpush(DIGEST_PREFIX + channel_id, message)  # type: ignore[misc]
     except Exception:
         _local_digest.setdefault(channel_id, []).append(message)
 
@@ -137,7 +137,7 @@ async def _take_digest(channel_id: str) -> list[str]:
     try:
         redis = get_redis()
         key = DIGEST_PREFIX + channel_id
-        messages += await redis.lrange(key, 0, -1)
+        messages += await redis.lrange(key, 0, -1)  # type: ignore[misc]
         await redis.delete(key)
     except Exception:
         pass

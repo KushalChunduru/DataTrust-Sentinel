@@ -77,7 +77,7 @@ async def login(body: UserLogin, request: Request, db: AsyncSession = Depends(ge
     result = await db.execute(select(User).where(User.org_id == get_default_org_id(), User.email == body.email))
     user = result.scalar_one_or_none()
 
-    if not verify_password(body.password, user.password_hash if user else None):
+    if not verify_password(body.password, user.password_hash if user else None) or user is None:
         raise HTTPException(status_code=401, detail="Invalid credentials")
     if not user.is_active:
         raise HTTPException(status_code=403, detail="Account is disabled")

@@ -63,14 +63,14 @@ PERMISSION_MATRIX: dict[str, dict[str, set[str]]] = {
 
 
 def hash_password(password: str) -> str:
-    return pwd_context.hash(password)
+    return str(pwd_context.hash(password))
 
 
 def verify_password(plain: str, hashed: str | None) -> bool:
     if not hashed:
         pwd_context.verify(plain, _DUMMY_HASH)
         return False
-    return pwd_context.verify(plain, hashed)
+    return bool(pwd_context.verify(plain, hashed))
 
 
 def _create_token(token_type: str, user_id: uuid.UUID, org_id: uuid.UUID, lifetime: timedelta) -> tuple[str, datetime]:
@@ -95,7 +95,7 @@ def decode_token(token: str, expected_type: str) -> dict[str, Any] | None:
         return None
     if payload.get("type") != expected_type or not payload.get("sub") or not payload.get("jti"):
         return None
-    return payload
+    return dict(payload)
 
 
 def hash_token(token: str) -> str:

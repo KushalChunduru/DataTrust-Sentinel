@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import uuid
 from datetime import UTC, datetime
+from typing import Any
 
 from app.database import async_session_factory
 from app.logging_config import redact_text
@@ -15,7 +16,7 @@ from app.services.event_bus import Event, EventType, emit, publish
 logger = logging.getLogger(__name__)
 
 
-async def run_pipeline_job(job_id: uuid.UUID, asset_id: uuid.UUID, org_id: uuid.UUID, incremental: bool = False):
+async def run_pipeline_job(job_id: uuid.UUID, asset_id: uuid.UUID, org_id: uuid.UUID, incremental: bool = False) -> Any:
     # Runs after the request has finished, so it needs its own session.
     async with async_session_factory() as session:
         job = await session.get(Job, job_id)
@@ -54,6 +55,8 @@ async def run_pipeline_job(job_id: uuid.UUID, asset_id: uuid.UUID, org_id: uuid.
             logger.exception("Pipeline failed for job %s", job_id)
             await session.rollback()  # drop partial pipeline writes before recording the failure
             job = await session.get(Job, job_id)
+            if job is None:
+                return
             job.status = "failed"
             job.error_message = redact_text(str(exc))[:500]
             job.completed_at = datetime.now(UTC)

@@ -204,7 +204,7 @@ async def _call_anthropic(prompt: str, model: str, max_tokens: int) -> Explanati
             max_tokens=max_tokens,
             messages=[{"role": "user", "content": prompt}],
         )
-        text = response.content[0].text if response.content else ""
+        text = "".join(block.text for block in response.content if block.type == "text")
         result = _parse_response(text)
         result.tokens_used = response.usage.input_tokens + response.usage.output_tokens
         return result

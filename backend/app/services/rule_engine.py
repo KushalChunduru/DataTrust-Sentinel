@@ -68,7 +68,9 @@ class RuleExecutor(ABC):
         return result
 
     @abstractmethod
-    async def check(self, config, profile, source, meta) -> ExecutionResult: ...
+    async def check(
+        self, config: dict[str, Any], profile: dict[str, Any] | None, source: LiveSource | None, meta: dict[str, Any]
+    ) -> ExecutionResult: ...
 
 
 def _verdict(passed: bool, actual: str, expected: str, **details: Any) -> ExecutionResult:
@@ -109,7 +111,9 @@ def _budget(config: dict[str, Any], max_rows: int, max_seconds: float) -> QueryB
 
 
 class NotNullExecutor(RuleExecutor):
-    async def check(self, config, profile, source, meta):
+    async def check(
+        self, config: dict[str, Any], profile: dict[str, Any] | None, source: LiveSource | None, meta: dict[str, Any]
+    ) -> ExecutionResult:
         column = _column_of(config, profile)
         threshold = float(config.get("threshold", 0.0))
         null_pct = column.get("null_pct", 0.0)
@@ -123,7 +127,9 @@ class NotNullExecutor(RuleExecutor):
 
 
 class UniqueExecutor(RuleExecutor):
-    async def check(self, config, profile, source, meta):
+    async def check(
+        self, config: dict[str, Any], profile: dict[str, Any] | None, source: LiveSource | None, meta: dict[str, Any]
+    ) -> ExecutionResult:
         column = _column_of(config, profile)
         threshold = float(config.get("threshold", 100.0))
         non_null = column.get("row_count", 0) - column.get("null_count", 0)
@@ -139,7 +145,9 @@ class UniqueExecutor(RuleExecutor):
 
 
 class RangeExecutor(RuleExecutor):
-    async def check(self, config, profile, source, meta):
+    async def check(
+        self, config: dict[str, Any], profile: dict[str, Any] | None, source: LiveSource | None, meta: dict[str, Any]
+    ) -> ExecutionResult:
         column = _column_of(config, profile)
         low, high = config.get("min"), config.get("max")
         if low is None and high is None:
@@ -165,7 +173,7 @@ class RangeExecutor(RuleExecutor):
         )
 
 
-def _comparable(actual_min, actual_max, low, high):
+def _comparable(actual_min: Any, actual_max: Any, low: Any, high: Any) -> Any:
     """Coerce values and bounds to numbers, or failing that to timestamps."""
     values = (actual_min, actual_max, low, high)
     try:
@@ -175,7 +183,9 @@ def _comparable(actual_min, actual_max, low, high):
 
 
 class PatternExecutor(RuleExecutor):
-    async def check(self, config, profile, source, meta):
+    async def check(
+        self, config: dict[str, Any], profile: dict[str, Any] | None, source: LiveSource | None, meta: dict[str, Any]
+    ) -> ExecutionResult:
         column = _require(_first(config, "column", "column_name"), "No column configured")
         pattern = _require(_first(config, "pattern", "regex"), "No pattern configured")
         if source is None:
@@ -196,7 +206,9 @@ class PatternExecutor(RuleExecutor):
 class FreshnessExecutor(RuleExecutor):
     """Age of the newest value in a timestamp column, or else of the data itself."""
 
-    async def check(self, config, profile, source, meta):
+    async def check(
+        self, config: dict[str, Any], profile: dict[str, Any] | None, source: LiveSource | None, meta: dict[str, Any]
+    ) -> ExecutionResult:
         sla_hours = float(_first(config, "sla_hours", "max_age_hours", default=24.0))
         column = _first(config, "column", "column_name")
         if column:
@@ -217,7 +229,9 @@ class FreshnessExecutor(RuleExecutor):
 
 
 class ReferentialExecutor(RuleExecutor):
-    async def check(self, config, profile, source, meta):
+    async def check(
+        self, config: dict[str, Any], profile: dict[str, Any] | None, source: LiveSource | None, meta: dict[str, Any]
+    ) -> ExecutionResult:
         column = _require(_first(config, "source_column", "column", "column_name"), "No source column configured")
         table = _require(_first(config, "target_table", "reference_table"), "No target table configured")
         target_column = _first(config, "target_column", "reference_column", default=column)
@@ -244,7 +258,9 @@ class ReferentialExecutor(RuleExecutor):
 
 
 class DistributionExecutor(RuleExecutor):
-    async def check(self, config, profile, source, meta):
+    async def check(
+        self, config: dict[str, Any], profile: dict[str, Any] | None, source: LiveSource | None, meta: dict[str, Any]
+    ) -> ExecutionResult:
         column = _column_of(config, profile)
         mean, stddev = column.get("mean"), column.get("stddev")
         mean_min, mean_max = config.get("mean_min"), config.get("mean_max")
@@ -270,7 +286,9 @@ class DistributionExecutor(RuleExecutor):
 class SchemaExecutor(RuleExecutor):
     """With ``expected_columns``, compare to them; otherwise require no column to disappear."""
 
-    async def check(self, config, profile, source, meta):
+    async def check(
+        self, config: dict[str, Any], profile: dict[str, Any] | None, source: LiveSource | None, meta: dict[str, Any]
+    ) -> ExecutionResult:
         if not profile or not profile.get("columns"):
             raise ValueError("No profile data")
         actual = {c["column_name"]: {c.get("data_type"), c.get("logical_type")} for c in profile["columns"]}
@@ -300,7 +318,9 @@ class SchemaExecutor(RuleExecutor):
 
 
 class CardinalityExecutor(RuleExecutor):
-    async def check(self, config, profile, source, meta):
+    async def check(
+        self, config: dict[str, Any], profile: dict[str, Any] | None, source: LiveSource | None, meta: dict[str, Any]
+    ) -> ExecutionResult:
         column = _column_of(config, profile)
         distinct = column.get("unique_count", 0)
         allowed = config.get("allowed_values")
@@ -325,7 +345,9 @@ class CardinalityExecutor(RuleExecutor):
 class CustomSQLExecutor(RuleExecutor):
     """The query selects violations: rows, or a single count of them."""
 
-    async def check(self, config, profile, source, meta):
+    async def check(
+        self, config: dict[str, Any], profile: dict[str, Any] | None, source: LiveSource | None, meta: dict[str, Any]
+    ) -> ExecutionResult:
         query = _require(_first(config, "query", "sql"), "No query configured")
         if not is_safe_select(query):
             raise PermissionError("Only a single read-only SELECT statement is allowed")
@@ -393,7 +415,7 @@ def _find_column_profile(profile_data: dict | None, column_name: str | None) -> 
         return None
     for col in profile_data.get("columns", []):
         if col.get("column_name") == column_name:
-            return col
+            return dict(col)
     return None
 
 

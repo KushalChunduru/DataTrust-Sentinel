@@ -86,7 +86,7 @@ class RateLimitMiddleware:
                 pipe.zadd(key, {str(uuid.uuid4()): now})
                 pipe.zcard(key)
                 pipe.expire(key, WINDOW + 1)
-                return (await pipe.execute())[2]
+                return int((await pipe.execute())[2])
             except Exception:
                 logger.warning("Redis unavailable; rate limiting in process memory")
         hits = self._local[key]

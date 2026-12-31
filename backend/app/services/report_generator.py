@@ -49,7 +49,7 @@ def generate_report_pdf(data: dict[str, Any]) -> bytes:
     try:
         from weasyprint import HTML
 
-        return HTML(string=html).write_pdf()
+        return bytes(HTML(string=html).write_pdf())
     except (ImportError, OSError):  # OSError: the native Pango/Cairo libraries are missing
         logger.warning("weasyprint is unavailable, returning HTML as bytes")
         return html.encode("utf-8")

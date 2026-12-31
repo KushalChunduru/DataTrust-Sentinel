@@ -53,7 +53,7 @@ class PostgreSQLConnector(BaseConnector):
         pool = await self._get_pool()
         async with pool.acquire() as conn:
             result = await conn.fetchval("SELECT 1")
-            return result == 1
+            return bool(result == 1)
 
     async def get_schema(self) -> dict:
         schema_name = self._raw.get("options", {}).get("schema", "public")
@@ -101,10 +101,10 @@ class PostgreSQLConnector(BaseConnector):
                 self._raw.get("options", {}).get("schema", "public"),
             )
             if row and row["estimate"] >= 0:
-                return row["estimate"]
+                return int(row["estimate"])
             # Fall back to exact count
             count = await conn.fetchval(f'SELECT COUNT(*) FROM "{table}"')
-            return count
+            return int(count)
 
     async def get_sample(self, table: str, limit: int = 100, budget: QueryBudget | None = None) -> pd.DataFrame:
         budget = budget or QueryBudget()

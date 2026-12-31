@@ -9,7 +9,7 @@ from .base import BaseConnector, ConnectionConfig
 
 logger = logging.getLogger(__name__)
 
-_REGISTRY: dict[str, type[BaseConnector]] = {}
+_REGISTRY: dict[str, type[Any]] = {}  # each takes (config, raw_config)
 
 
 def register_connector(connector_type: str, cls: type[BaseConnector]) -> None:
@@ -29,7 +29,8 @@ def get_connector(config: dict[str, Any]) -> BaseConnector:
         type=conn_type,
         options=config.get("options", {}),
     )
-    return cls(config=base_config, raw_config=config)
+    connector: BaseConnector = cls(config=base_config, raw_config=config)
+    return connector
 
 
 def list_registered() -> list[str]:

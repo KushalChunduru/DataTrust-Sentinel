@@ -91,7 +91,7 @@ class FileSource(LiveSource):
             raise ValueError(f"Column '{column}' not found in data")
         return df[column].dropna()
 
-    async def pattern_counts(self, column, pattern, budget):
+    async def pattern_counts(self, column: str, pattern: str, budget: QueryBudget) -> tuple[int, int]:
         series = await self._series(column)
         regex = re.compile(pattern)
 
@@ -101,19 +101,19 @@ class FileSource(LiveSource):
         matched = await asyncio.wait_for(asyncio.to_thread(count), timeout=budget.max_seconds)
         return len(series), matched
 
-    async def distinct_values(self, column, budget):
-        return (await self._series(column)).unique().tolist()
+    async def distinct_values(self, column: str, budget: QueryBudget) -> list[Any]:
+        return list((await self._series(column)).unique().tolist())
 
-    async def min_max(self, column, budget):
+    async def min_max(self, column: str, budget: QueryBudget) -> tuple[Any, Any]:
         series = await self._series(column)
         if series.empty:
             return None, None
         return series.min(), series.max()
 
-    async def orphan_count(self, column, target, target_column, budget):
+    async def orphan_count(self, column: str, target: Asset, target_column: str, budget: QueryBudget) -> int:
         raise NotImplementedError("use orphan_count_between_frames")
 
-    async def run_select(self, query, budget):
+    async def run_select(self, query: str, budget: QueryBudget) -> pd.DataFrame:
         df = await self.frame()
         return await asyncio.to_thread(_sqlite_select, df, self.table_name, query, budget)
 
@@ -162,9 +162,9 @@ class PostgresSource(LiveSource):
             rows = await cursor.fetch(budget.max_rows + 1)
         if len(rows) > budget.max_rows:
             raise BudgetExceededError("max_rows", budget.max_rows, len(rows))
-        return rows
+        return list(rows)
 
-    async def pattern_counts(self, column, pattern, budget):
+    async def pattern_counts(self, column: str, pattern: str, budget: QueryBudget) -> tuple[int, int]:
         col = quote_ident(column)
         rows = await self._fetch(
             f"SELECT COUNT({col}) AS total, COUNT(*) FILTER (WHERE {col}::text ~ $1) AS matched "
@@ -174,19 +174,19 @@ class PostgresSource(LiveSource):
         )
         return int(rows[0]["total"]), int(rows[0]["matched"])
 
-    async def distinct_values(self, column, budget):
+    async def distinct_values(self, column: str, budget: QueryBudget) -> list[Any]:
         col = quote_ident(column)
         rows = await self._fetch(
             f"SELECT DISTINCT {col} AS v FROM {quote_ident(self.table)} WHERE {col} IS NOT NULL", budget
         )
         return [r["v"] for r in rows]
 
-    async def min_max(self, column, budget):
+    async def min_max(self, column: str, budget: QueryBudget) -> tuple[Any, Any]:
         col = quote_ident(column)
         rows = await self._fetch(f"SELECT MIN({col}) AS lo, MAX({col}) AS hi FROM {quote_ident(self.table)}", budget)
         return rows[0]["lo"], rows[0]["hi"]
 
-    async def orphan_count(self, column, target, target_column, budget):
+    async def orphan_count(self, column: str, target: Asset, target_column: str, budget: QueryBudget) -> int:
         col, ref = quote_ident(column), quote_ident(target_column)
         rows = await self._fetch(
             f"SELECT COUNT(*) AS orphans FROM {quote_ident(self.table)} s "
@@ -196,7 +196,7 @@ class PostgresSource(LiveSource):
         )
         return int(rows[0]["orphans"])
 
-    async def run_select(self, query, budget):
+    async def run_select(self, query: str, budget: QueryBudget) -> pd.DataFrame:
         return pd.DataFrame([dict(r) for r in await self._fetch(query, budget)])
 
     async def close(self) -> None:
@@ -270,7 +270,7 @@ async def profile_asset(
         return profile
 
     profile = await asyncio.to_thread(run)
-    if mode == "incremental":
+    if mode == "incremental" and previous:
         profile = merge_profiles(previous, profile)
     return profile
 

@@ -17,7 +17,7 @@ class KafkaConnector(BaseConnector):
     def __init__(self, config: ConnectionConfig, raw_config: dict[str, Any]) -> None:
         super().__init__(config)
         self._raw = raw_config
-        self._consumer = None
+        self._consumer: Any = None
 
     async def _get_consumer(self):
         if self._consumer is None:

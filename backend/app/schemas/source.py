@@ -53,6 +53,6 @@ class SourceResponse(ORMBase):
 
     @field_serializer("connection_params")
     def _hide_secrets(self, value: dict) -> dict:
-        return redact({k: v for k, v in value.items() if k != "path"}) | (
+        return dict(redact({k: v for k, v in value.items() if k != "path"})) | (
             {"path": value["path"]} if "path" in value else {}
         )
