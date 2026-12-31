@@ -99,7 +99,10 @@ async def ws_events(websocket: WebSocket, token: str = Query(...)):
             except json.JSONDecodeError:
                 continue
 
-            if "pong" in msg:
+            if not isinstance(msg, dict):
+                continue
+
+            if "pong" in msg or msg.get("type") == "pong":
                 client._missed_pongs = 0
 
             if "subscribe" in msg:
